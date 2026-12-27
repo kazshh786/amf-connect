@@ -9,6 +9,7 @@ import type {
 } from '../../../packages/contracts/src/index.js';
 import type { Account, State } from './types.js';
 import { ensure } from './types.js';
+import { editablePlanGroups, visibleLessonPlans } from './lesson-plans.js';
 
 export const isAdmin = (a: Actor) => a.roles.includes('admin') && a.allClasses;
 export const ownsStaff = (s: State, a: Actor, staffId: string) =>
@@ -89,6 +90,8 @@ export function matchesAudience(s: State, a: Actor, announcement: Announcement) 
 }
 export function visibleItem(s: State, a: Actor, item: ScheduleItem) {
   if (isAdmin(a)) return true;
+  if (a.roles.includes('teacher') && item.slots.some((slot) => ownsStaff(s, a, slot.staffId ?? '')))
+    return true;
   if (item.visibility === 'staff') return a.roles.includes('teacher');
   if (item.visibility === 'parents') return a.roles.includes('parent');
   if (item.visibility === 'all') return true;
@@ -133,6 +136,26 @@ export function scopedBootstrap(s: State, account: Account, demo: boolean): Boot
         .filter((item) => visibleItem(s, a, item))
         .map((item) => ({
           ...item,
+          lessonPeriodContext: {
+            sessionId: session.id,
+            sessionVersion: session.version,
+            date: session.date,
+            periods: Object.fromEntries(
+              item.groupIds.map((groupId) => [
+                groupId,
+                session.items
+                  .filter((value) => value.kind === 'Lesson' && value.groupIds.includes(groupId))
+                  .slice()
+                  .sort(
+                    (x, y) =>
+                      x.start.localeCompare(y.start) ||
+                      x.end.localeCompare(y.end) ||
+                      x.id.localeCompare(y.id),
+                  )
+                  .findIndex((value) => value.id === item.id) + 1,
+              ]),
+            ),
+          },
           slots: a.roles.includes('teacher')
             ? item.slots.filter(
                 (slot) =>
@@ -162,9 +185,12 @@ export function scopedBootstrap(s: State, account: Account, demo: boolean): Boot
             ...(!a.roles.includes('teacher') ? {} : { emergencyContact: c.emergencyContact }),
           },
     );
+  const lessonPlans = visibleLessonPlans(s, account);
+  const planGroupIds = new Set(lessonPlans.map((plan) => plan.groupId));
   const visibleGroups = s.groups.filter(
     (g) =>
       admin ||
+      planGroupIds.has(g.id) ||
       canTeach(a, g.id) ||
       s.students.some((c) => ownsChild(a, c.id) && c.groupIds.includes(g.id)),
   );
@@ -192,6 +218,8 @@ export function scopedBootstrap(s: State, account: Account, demo: boolean): Boot
     leaveRequests: s.leaveRequests.filter((l) => admin || ownsStaff(s, a, l.staffId)),
     invoices: s.invoices.filter((i) => admin || childIds.has(i.studentId)),
     lessons: applicableLessons,
+    lessonPlans,
+    editablePlanGroupIds: editablePlanGroups(s, account),
     assessments: s.assessments.filter(
       (r) => admin || canTeach(a, r.groupId) || childIds.has(r.studentId),
     ),

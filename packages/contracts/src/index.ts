@@ -64,6 +64,13 @@ export interface ScheduleItem {
   groupIds: string[];
   instructions: string;
   slots: Slot[];
+  /** Response-only full-programme ordinals for a scoped published timetable. */
+  lessonPeriodContext?: {
+    sessionId: string;
+    sessionVersion: number;
+    date: string;
+    periods: Record<string, number>;
+  };
 }
 export interface Task {
   id: string;
@@ -123,6 +130,109 @@ export interface Lesson {
   dueDate?: string;
   published: boolean;
 }
+export interface PlanLink {
+  id: string;
+  title: string;
+  url: string;
+}
+export interface LessonPlanInput {
+  id: string;
+  groupId: string;
+  /** September–August, for example 2026-2027. */
+  academicYear: string;
+  curriculumLessonId?: string;
+  title: string;
+  plannedDate?: string;
+  /** The class's teaching period on that date; Islamic Studies usually uses 1 and 2. */
+  period: number;
+  sessionId?: string;
+  itemId?: string;
+  objectives: string;
+  activities: string;
+  preparation: string;
+  coverNotes: string;
+  links: PlanLink[];
+}
+export interface PlanFile {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  uploadedAt: string;
+  uploadedBy: string;
+}
+export interface PlanHistory {
+  id: string;
+  action: 'created' | 'updated' | 'taught' | 'reopened' | 'file_added' | 'file_removed';
+  at: string;
+  actorId: string;
+  note: string;
+  plannedDate?: string;
+  taughtDate?: string;
+  groupId?: string;
+  curriculumLessonId?: string;
+  title?: string;
+}
+export interface LessonPlan extends LessonPlanInput {
+  version: number;
+  status: 'planned' | 'taught';
+  files: PlanFile[];
+  createdAt: string;
+  createdBy: string;
+  updatedAt: string;
+  updatedBy: string;
+  taughtDate?: string;
+  completedBy?: string;
+  completionNotes?: string;
+  history: PlanHistory[];
+  canEdit: boolean;
+  canComplete: boolean;
+}
+export function academicYearForDate(date: string): string {
+  const year = Number(date.slice(0, 4));
+  const first = Number(date.slice(5, 7)) >= 9 ? year : year - 1;
+  return `${first}-${first + 1}`;
+}
+/** One shared timetable rule for web, native and cover-resource authorisation. */
+export function planMatchesActivity(
+  plan: Pick<LessonPlanInput, 'groupId' | 'plannedDate' | 'period' | 'sessionId' | 'itemId'>,
+  session: Session,
+  item: ScheduleItem,
+  useResponseContext = true,
+): boolean {
+  if (plan.plannedDate !== session.date || !item.groupIds.includes(plan.groupId)) return false;
+  if (plan.sessionId || plan.itemId)
+    return plan.sessionId === session.id && plan.itemId === item.id;
+  const context = useResponseContext ? item.lessonPeriodContext : undefined;
+  if (context)
+    return (
+      context.sessionId === session.id &&
+      context.sessionVersion === session.version &&
+      context.date === session.date &&
+      item.kind === 'Lesson' &&
+      context.periods[plan.groupId] === plan.period
+    );
+  const periods = session.items
+    .filter((value) => value.kind === 'Lesson' && value.groupIds.includes(plan.groupId))
+    .slice()
+    .sort(
+      (a, b) =>
+        a.start.localeCompare(b.start) || a.end.localeCompare(b.end) || a.id.localeCompare(b.id),
+    );
+  return periods[plan.period - 1]?.id === item.id;
+}
+export type LessonPlanCommand =
+  | { type: 'plan.save'; plan: LessonPlanInput; expectedVersion?: number }
+  | { type: 'plan.bulkSave'; plans: { plan: LessonPlanInput; expectedVersion?: number }[] }
+  | {
+      type: 'plan.complete';
+      planId: string;
+      expectedVersion: number;
+      taughtDate: string;
+      notes: string;
+    }
+  | { type: 'plan.reopen'; planId: string; expectedVersion: number; reason: string }
+  | { type: 'plan.delete'; planId: string; expectedVersion: number };
 export interface Assessment {
   id: string;
   studentId: string;
@@ -210,6 +320,8 @@ export interface Bootstrap {
   leaveRequests: LeaveRequest[];
   invoices: Invoice[];
   lessons: Lesson[];
+  lessonPlans: LessonPlan[];
+  editablePlanGroupIds: string[];
   assessments: Assessment[];
   announcements: Announcement[];
   threads: Thread[];
@@ -240,6 +352,7 @@ export interface AppConfig {
   supabasePublishableKey?: string;
 }
 export type Command =
+  | LessonPlanCommand
   | { type: 'device.register'; token: string; platform: 'ios' | 'android' }
   | { type: 'device.unregister'; token: string }
   | { type: 'session.save'; session: Session; expectedVersion?: number }
@@ -357,6 +470,46 @@ export class AmfClient {
   }
   command(command: Command) {
     return this.request<CommandResult>('/v1/commands', command);
+  }
+  uploadPlanFile(
+    planId: string,
+    file: { name: string; mimeType: string; dataBase64: string },
+    expectedVersion: number,
+  ) {
+    return this.request<CommandResult>(`/v1/lesson-plans/${encodeURIComponent(planId)}/files`, {
+      ...file,
+      expectedVersion,
+    });
+  }
+  removePlanFile(planId: string, fileId: string, expectedVersion: number) {
+    return this.request<CommandResult>(
+      `/v1/lesson-plans/${encodeURIComponent(planId)}/files/${encodeURIComponent(fileId)}/remove`,
+      { expectedVersion },
+    );
+  }
+  async downloadPlanFile(planId: string, fileId: string): Promise<Blob> {
+    const token = await this.token();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 25000);
+    try {
+      const response = await fetch(
+        `${this.baseUrl}/v1/lesson-plans/${encodeURIComponent(planId)}/files/${encodeURIComponent(fileId)}`,
+        { signal: controller.signal, headers: token ? { Authorization: `Bearer ${token}` } : {} },
+      );
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}));
+        throw new ApiError(
+          result.error || 'The resource could not be downloaded.',
+          response.status,
+        );
+      }
+      return await response.blob();
+    } catch (error) {
+      if (controller.signal.aborted) throw new ApiError('The download timed out. Try again.', 408);
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
   }
   coverage(sessionId: string, mode: 'planned' | 'live' = 'planned', target?: SessionTarget) {
     return this.request<Coverage>(

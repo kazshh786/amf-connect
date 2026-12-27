@@ -26,6 +26,7 @@ const entityKinds = [
   'leaveRequests',
   'invoices',
   'lessons',
+  'lessonPlans',
   'assessments',
   'announcements',
   'threads',
@@ -54,8 +55,12 @@ export class Store {
     }
     if (this.options.migrate !== false) {
       const sql = await readFile(new URL('../../../db/schema.sql', import.meta.url), 'utf8');
-      if (this.local) await this.local.exec(sql);
-      else await this.pool!.query(sql);
+      const curriculum = await readFile(
+        new URL('../../../db/curriculum.sql', import.meta.url),
+        'utf8',
+      );
+      if (this.local) await this.local.exec(sql + '\n' + curriculum);
+      else await this.pool!.query(sql + '\n' + curriculum);
     }
     await this.transaction(async (q) => {
       await q("SELECT value FROM amf.metadata WHERE key='revision' FOR UPDATE");
@@ -139,12 +144,15 @@ export class Store {
   async read() {
     return this.transaction((q) => this.load(q));
   }
-  async mutate<T>(fn: (state: State) => T | Promise<T>): Promise<T> {
+  async readWithQuery<T>(fn: (state: State, query: Query) => T | Promise<T>): Promise<T> {
+    return this.transaction(async (q) => fn(await this.load(q), q));
+  }
+  async mutate<T>(fn: (state: State, query: Query) => T | Promise<T>): Promise<T> {
     return this.transaction(async (q) => {
       await q("SELECT value FROM amf.metadata WHERE key='revision' FOR UPDATE");
       const before = await this.load(q),
         next = structuredClone(before);
-      const result = await fn(next);
+      const result = await fn(next, q);
       await this.persist(q, before, next);
       await q("UPDATE amf.metadata SET value=(value::bigint+1)::text WHERE key='revision'");
       return result;

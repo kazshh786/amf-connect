@@ -17,7 +17,20 @@ recovery = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(recovery)
 
 
+def fixture_manifest(version):
+    return {'format': version, 'pgMajor': 17, 'schema': 'a' * 64,
+            'tables': [{'name': name, 'rows': 0, 'sha256': 'b' * 64,
+                        **({'bytes': 0} if name == 'lesson_files' else {})}
+                       for name in recovery.FORMAT_TABLES[version]]}
+
+
 class RecoveryTests(unittest.TestCase):
+    def test_available_memory_admission_bound(self):
+        recovery.check_available_memory('MemAvailable:    3145728 kB\n')
+        for text in ['MemAvailable: 3145727 kB\n', 'MemFree: 99999999 kB\n']:
+            with self.assertRaises(recovery.RecoveryError):
+                recovery.check_available_memory(text)
+
     def test_postgres_clients_and_server_require_17_12_or_later_within_major_17(self):
         for program in ['pg_dump', 'pg_restore', 'postgres']:
             for version in ['17.12', '17.13 (Debian 17.13-1)']:
@@ -137,13 +150,53 @@ class RecoveryTests(unittest.TestCase):
                 recovery.read_protected(key, 32)
 
     def test_payload_limits_and_archive_format(self):
-        manifest = {'format': 'amf-schema-backup/v1', 'pgMajor': 17}
+        manifest = fixture_manifest(recovery.LEGACY_FORMAT)
         body = json.dumps(manifest).encode()
         payload = struct.pack('>I', len(body)) + body + b'PGDMP synthetic archive'
         self.assertEqual(recovery.unpack(payload), (manifest, b'PGDMP synthetic archive'))
         for invalid in [b'', struct.pack('>I', 65537), payload[:-23] + b'not a pg archive']:
             with self.assertRaises((recovery.RecoveryError, ValueError)):
                 recovery.unpack(invalid)
+
+    def test_explicit_manifest_versions_reject_missing_or_extra_tables(self):
+        for version in [recovery.LEGACY_FORMAT, recovery.CURRENT_FORMAT]:
+            self.assertEqual(recovery.validate_manifest(fixture_manifest(version)), version)
+        invalid = fixture_manifest(recovery.CURRENT_FORMAT)
+        invalid['format'] = recovery.LEGACY_FORMAT
+        with self.assertRaises(recovery.RecoveryError):
+            recovery.validate_manifest(invalid)
+        invalid = fixture_manifest(recovery.LEGACY_FORMAT)
+        invalid['format'] = recovery.CURRENT_FORMAT
+        with self.assertRaises(recovery.RecoveryError):
+            recovery.validate_manifest(invalid)
+        invalid['format'] = 'amf-schema-backup/v3'
+        with self.assertRaises(recovery.RecoveryError):
+            recovery.validate_manifest(invalid)
+
+    def test_current_binary_archive_bound_preserves_legacy_cap_without_copying(self):
+        archive = b'PGDMP' + bytes(33 * 1024 * 1024)
+        for version in [recovery.LEGACY_FORMAT, recovery.CURRENT_FORMAT]:
+            body = json.dumps(fixture_manifest(version)).encode()
+            payload = struct.pack('>I', len(body)) + body + archive
+            if version == recovery.LEGACY_FORMAT:
+                with self.assertRaises(recovery.RecoveryError):
+                    recovery.unpack(payload)
+            else:
+                manifest, restored = recovery.unpack(payload)
+                self.assertEqual(manifest['format'], version)
+                self.assertIsInstance(restored, memoryview)
+                self.assertIs(restored.obj, payload)
+                self.assertEqual(restored, archive)
+
+    def test_file_manifest_bounds_match_full_library_capacity(self):
+        manifest = fixture_manifest(recovery.CURRENT_FORMAT)
+        files = next(table for table in manifest['tables'] if table['name'] == 'lesson_files')
+        files.update(rows=16, bytes=128 * 1024 * 1024)
+        recovery.validate_manifest(manifest)
+        for rows, size in [(16, 128 * 1024 * 1024 + 1), (1, 8 * 1024 * 1024 + 1), (1, 0)]:
+            files.update(rows=rows, bytes=size)
+            with self.assertRaises(recovery.RecoveryError):
+                recovery.validate_manifest(manifest)
 
     def test_cleanup_attempts_all_containers_after_a_removal_failure(self):
         docker = recovery.Docker()

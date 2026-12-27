@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { SessionLessonPlans } from './Curriculum';
 import {
   ArrowRight,
   Plus,
@@ -1511,7 +1512,10 @@ export function TeacherHome(p: ViewProps) {
     me && s ? s.responses[me.id] || { availability: 'pending', arrival: 'not_arrived' } : null;
   const items = me
     ? s?.items.filter(
-        (i) => i.visibility === 'staff' || i.slots.some((sl) => sl.staffId === me.id),
+        (i) =>
+          p.data.actor.allClasses ||
+          i.visibility === 'staff' ||
+          i.slots.some((sl) => sl.staffId === me.id),
       ) || []
     : [];
   return (
@@ -1670,7 +1674,7 @@ export function TeacherHome(p: ViewProps) {
               <Button onClick={() => p.navigate('Registers')}>
                 <CheckCheck size={17} /> Take a class register <ArrowRight size={15} />
               </Button>
-              <Button onClick={() => p.navigate('Learning')}>
+              <Button onClick={() => p.navigate('Curriculum')}>
                 <BookOpen size={17} /> Prepare lessons <ArrowRight size={15} />
               </Button>
               <Button onClick={() => p.navigate('Availability & leave')}>
@@ -1699,6 +1703,7 @@ export function TeacherHome(p: ViewProps) {
           </Panel>
         </div>
       </div>
+      <SessionLessonPlans {...p} />
     </>
   );
 }

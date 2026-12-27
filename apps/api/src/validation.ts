@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { planCommandSchemas } from './plan-validation.js';
 const id = z
   .string()
   .min(1)
@@ -216,6 +217,7 @@ export const settingsSchema = z
   })
   .strict();
 export const commandSchema = z.discriminatedUnion('type', [
+  ...planCommandSchemas,
   z
     .object({
       type: z.literal('session.save'),

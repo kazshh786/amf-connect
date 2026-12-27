@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { executePlanCommand } from './lesson-plans.js';
 import { isDeepStrictEqual } from 'node:util';
 import type {
   Actor,
@@ -179,6 +180,12 @@ export function executeCommand(s: State, account: Account, command: Command, dem
     eventId = randomUUID();
   let entityId = '';
   switch (type) {
+    case 'plan.save':
+    case 'plan.bulkSave':
+    case 'plan.complete':
+    case 'plan.reopen':
+    case 'plan.delete':
+      return executePlanCommand(s, account, command);
     case 'session.save': {
       requireAdmin(actor);
       const incoming = structuredClone(command.session),

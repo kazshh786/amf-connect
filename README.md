@@ -29,6 +29,7 @@ For a second, clean demonstration dataset, run `AMF_DATA_DIR=.data/another-demo 
 | Communications         | Audience selection, service notices, mass email queue, mobile push queue, in-app notices, acknowledgement, private adult conversations and delivery outcomes           |
 | Fees                   | Invoices, partial/full receipt recording, immutable payment IDs, balance calculation and CSV exports                                                                   |
 | Learning               | Lessons, homework, assessments and family progress views                                                                                                               |
+| Curriculum planning    | Class/year lesson plans, Tarbiyah catalogue, weekly and annual planning, taught/reopen history, private files and assigned-cover handover                              |
 | Public site            | Madrassa homepage and publishable CMS pages; no WordPress runtime                                                                                                      |
 | Native mobile          | Expo iOS/Android source, secure sign-in/session storage, role views, notifications, schedules, registers, family fees/learning and messaging                           |
 | Automation             | Confirmation reminders, readiness summary, missing-arrival alerts, acknowledgement reminders and overdue-fee reminders with deduplication                              |
@@ -48,6 +49,7 @@ apps/web              React/Vite public site and role-based portal
 apps/api              Fastify API, validation, authorization and persistence
 apps/mobile           Independent Expo project with its own npm lockfile
 packages/contracts    Shared TypeScript API contract/client
+packages/curriculum   Supplied Tarbiyah catalogue and verified public resource links
 packages/domain       Scheduling, qualification and cover rules
 packages/notifications  Delivery worker, webhooks and reminder rules
 db                    Private PostgreSQL schema and server-role grants
@@ -70,6 +72,8 @@ pnpm test:e2e
 The integration suite checks denied operations as well as successful workflows. API tests use PGlite PostgreSQL locally, including durable reopening. Browser tests run the built application against an isolated seeded API. An existing compatible Chromium may be selected with `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`.
 
 For native setup, tests and export commands, see [apps/mobile/README.md](apps/mobile/README.md).
+
+For class planning, Tarbiyah links and cover-teacher resources, see [docs/curriculum.md](docs/curriculum.md).
 
 ## Production setup
 

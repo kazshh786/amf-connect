@@ -7,10 +7,15 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const MAX_ARCHIVE = 32 * 1024 * 1024;
+export const MAX_ARCHIVE = 320 * 1024 * 1024;
+export const LEGACY_FORMAT = 'amf-schema-backup/v1';
+export const CURRENT_FORMAT = 'amf-schema-backup/v2';
+export const MAX_FILE_BYTES = 8 * 1024 * 1024;
+export const MAX_LIBRARY_BYTES = 128 * 1024 * 1024;
 const MAX_PAYLOAD = MAX_ARCHIVE + 65540;
+const CHUNK = 64 * 1024;
 const MAGIC = Buffer.from('AMFBAK1\n');
-const TABLES = {
+const LEGACY_TABLES = {
   accounts: ['id'],
   email_suppressions: ['email'],
   entities: ['kind', 'id'],
@@ -20,20 +25,48 @@ const TABLES = {
   push_tickets: ['id'],
   webhook_events: ['id'],
 };
+const TABLES = Object.fromEntries(
+  Object.entries({ ...LEGACY_TABLES, lesson_files: ['id'] }).sort(([a], [b]) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  ),
+);
+const FILE_METADATA = 'id,plan_kind,plan_id,name,mime_type,size_bytes,sha256,created_at';
+const FILE_COLUMNS = [
+  'id',
+  'plan_kind',
+  'plan_id',
+  'name',
+  'mime_type',
+  'size_bytes',
+  'sha256',
+  'contents',
+  'created_at',
+];
 
 function assert(ok) {
   if (!ok) throw new Error('Recovery validation failed.');
 }
 
 // Standard Node/OpenSSL AES-256-GCM. A new 96-bit nonce is generated for every
-// file. No plaintext is returned on decryption until final() authenticates it.
+// file. Chunked updates avoid an archive-sized intermediate cipher buffer.
+// No plaintext is returned on decryption until final() authenticates it. The
+// envelope stays byte-compatible with previously completed v1 backups.
 export function seal(plaintext, key) {
   assert(key.length === 32 && plaintext.length <= MAX_PAYLOAD);
   const nonce = randomBytes(12);
   const header = Buffer.concat([MAGIC, nonce]);
   const cipher = createCipheriv('aes-256-gcm', key, nonce, { authTagLength: 16 });
   cipher.setAAD(header);
-  return Buffer.concat([header, cipher.update(plaintext), cipher.final(), cipher.getAuthTag()]);
+  const envelope = Buffer.allocUnsafe(plaintext.length + 36);
+  header.copy(envelope);
+  let written = header.length;
+  for (let offset = 0; offset < plaintext.length; offset += CHUNK) {
+    written += cipher.update(plaintext.subarray(offset, offset + CHUNK)).copy(envelope, written);
+  }
+  written += cipher.final().copy(envelope, written);
+  assert(written === envelope.length - 16);
+  cipher.getAuthTag().copy(envelope, written);
+  return envelope;
 }
 
 export function unseal(envelope, key) {
@@ -44,9 +77,17 @@ export function unseal(envelope, key) {
   });
   decipher.setAAD(envelope.subarray(0, 20));
   decipher.setAuthTag(envelope.subarray(-16));
-  const pending = decipher.update(envelope.subarray(20, -16));
+  const pending = Buffer.allocUnsafe(envelope.length - 36);
   try {
-    return Buffer.concat([pending, decipher.final()]);
+    let written = 0;
+    for (let offset = 20; offset < envelope.length - 16; offset += CHUNK) {
+      written += decipher
+        .update(envelope.subarray(offset, Math.min(offset + CHUNK, envelope.length - 16)))
+        .copy(pending, written);
+    }
+    written += decipher.final().copy(pending, written);
+    assert(written === pending.length);
+    return pending;
   } catch {
     pending.fill(0);
     throw new Error('Backup authentication failed.');
@@ -54,17 +95,21 @@ export function unseal(envelope, key) {
 }
 
 async function input(limit) {
-  const chunks = [];
+  // Allocate once: retaining chunks and then concatenating them doubles peak
+  // memory for a full curriculum archive. Untouched pages are not populated.
+  const bytes = Buffer.allocUnsafe(limit);
   let size = 0;
   for await (const chunk of process.stdin) {
+    assert(size + chunk.length <= limit);
+    chunk.copy(bytes, size);
     size += chunk.length;
-    assert(size <= limit);
-    chunks.push(chunk);
   }
-  return Buffer.concat(chunks);
+  return bytes.subarray(0, size);
 }
 
-export async function manifest(client, expectedRole) {
+export async function manifest(client, expectedRole, format = CURRENT_FORMAT) {
+  assert(format === LEGACY_FORMAT || format === CURRENT_FORMAT);
+  const expectedTables = format === LEGACY_FORMAT ? LEGACY_TABLES : TABLES;
   await client.query(
     "SET timezone='UTC'; SET datestyle='ISO, YMD'; SET extra_float_digits=3; SET search_path=pg_catalog,amf",
   );
@@ -93,7 +138,7 @@ export async function manifest(client, expectedRole) {
     FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
     WHERE n.nspname='amf' AND c.relkind='r' ORDER BY c.relname COLLATE "C"`)
   ).rows;
-  assert(JSON.stringify(tables.map((t) => t.name)) === JSON.stringify(Object.keys(TABLES)));
+  assert(JSON.stringify(tables.map((t) => t.name)) === JSON.stringify(Object.keys(expectedTables)));
   assert(tables.every((t) => t.rls && t.readable && t.active && !t.owner));
   const unexpected = (
     await client.query(`SELECT
@@ -146,6 +191,14 @@ export async function manifest(client, expectedRole) {
     FROM pg_constraint x JOIN pg_class c ON c.oid=x.conrelid JOIN pg_namespace n ON n.oid=c.relnamespace
     WHERE n.nspname='amf' ORDER BY c.relname COLLATE "C",x.conname COLLATE "C"`)
   ).rows;
+  if (format === CURRENT_FORMAT) {
+    // Explicit projection must cover every metadata column. A future column
+    // addition stops backup instead of silently excluding new information.
+    assert(
+      JSON.stringify(columns.filter((c) => c.relname === 'lesson_files').map((c) => c.attname)) ===
+        JSON.stringify(FILE_COLUMNS),
+    );
+  }
   const indexes = (
     await client.query(`SELECT tablename,indexname,indexdef FROM pg_indexes
     WHERE schemaname='amf' ORDER BY tablename COLLATE "C",indexname COLLATE "C"`)
@@ -163,22 +216,58 @@ export async function manifest(client, expectedRole) {
     .digest('hex');
   const contents = [];
   let totalBytes = 0;
-  for (const [table, keys] of Object.entries(TABLES)) {
+  for (const [table, keys] of Object.entries(expectedTables)) {
+    const files = table === 'lesson_files';
+    // Do not call to_jsonb(lesson_files) then remove contents: that would first
+    // materialize the whole bytea as a potentially huge hex string. PostgreSQL
+    // computes the byte digest and returns only this compact typed projection.
+    const projection = files
+      ? `(SELECT ${FILE_METADATA}, encode(sha256(contents),'hex') AS content_sha256,
+          octet_length(contents) AS content_size_bytes FROM amf.lesson_files)`
+      : `amf.${table}`;
     const size = (
       await client.query(`SELECT count(*) AS rows,
-      coalesce(sum(octet_length(to_jsonb(t)::text)),0) AS bytes FROM amf.${table} t`)
+      coalesce(sum(octet_length(to_jsonb(t)::text)),0) AS bytes
+      FROM ${
+        files
+          ? `(SELECT ${FILE_METADATA}, repeat('0',64) AS content_sha256,
+        size_bytes AS content_size_bytes FROM amf.lesson_files)`
+          : projection
+      } t`)
     ).rows[0];
     totalBytes += Number(size.bytes);
     assert(Number(size.rows) <= 100000 && totalBytes <= 16 * 1024 * 1024);
+    let fileBytes = 0;
+    if (files) {
+      const totals = (
+        await client.query(`SELECT coalesce(sum(octet_length(contents)),0) AS bytes,
+        coalesce(bool_and(octet_length(contents)=size_bytes AND size_bytes>0 AND size_bytes<=${MAX_FILE_BYTES}),true)
+        AS valid FROM amf.lesson_files`)
+      ).rows[0];
+      fileBytes = Number(totals.bytes);
+      assert(totals.valid && fileBytes <= MAX_LIBRARY_BYTES);
+    }
     const rows = (
-      await client.query(`SELECT to_jsonb(t)::text AS value FROM amf.${table} t
+      await client.query(`SELECT to_jsonb(t)::text AS value${
+        files ? ', sha256=content_sha256 AND size_bytes=content_size_bytes AS content_valid' : ''
+      }
+      FROM ${projection} t
       ORDER BY ${keys.map((k) => `"${k}" COLLATE "C"`).join(',')}`)
     ).rows;
+    assert(rows.length === Number(size.rows));
     const hash = createHash('sha256');
-    for (const row of rows) hash.update(row.value).update('\n');
-    contents.push({ name: table, rows: rows.length, sha256: hash.digest('hex') });
+    for (const row of rows) {
+      assert(!files || row.content_valid === true);
+      hash.update(row.value).update('\n');
+    }
+    contents.push({
+      name: table,
+      rows: rows.length,
+      sha256: hash.digest('hex'),
+      ...(files ? { bytes: fileBytes } : {}),
+    });
   }
-  return { format: 'amf-schema-backup/v1', pgMajor: 17, schema, tables: contents };
+  return { format, pgMajor: 17, schema, tables: contents };
 }
 
 async function main() {
@@ -201,18 +290,20 @@ async function main() {
     return;
   }
   assert(operation === 'source' || operation === 'verify');
+  const format = operation === 'source' ? CURRENT_FORMAT : process.env.AMF_RECOVERY_FORMAT;
+  assert(format === LEGACY_FORMAT || format === CURRENT_FORMAT);
   const require = createRequire('/app/package.json');
   const { Client } = require('pg');
   const client = new Client({
     connectionString: process.env.DATABASE_URL,
     connectionTimeoutMillis: 10000,
-    query_timeout: 90000,
+    query_timeout: 300000,
     application_name: 'amf-recovery-check',
   });
   try {
     await client.connect();
     await client.query(
-      "SET statement_timeout='90s'; SET idle_in_transaction_session_timeout='150s'",
+      "SET statement_timeout='300s'; SET idle_in_transaction_session_timeout='600s'",
     );
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     const snapshot =
@@ -222,6 +313,7 @@ async function main() {
     const result = await manifest(
       client,
       operation === 'source' ? 'amf_staging_runtime' : 'amf_recovery_reader',
+      format,
     );
     process.stdout.write(JSON.stringify({ snapshot, manifest: result }) + '\n');
     // Keep the read-only snapshot alive while pg_dump imports it on its own
@@ -237,7 +329,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const deadline = setTimeout(() => {
     process.stderr.write('Recovery helper timed out.\n');
     process.exit(1);
-  }, 180000);
+  }, 660000);
   try {
     await main();
   } catch {

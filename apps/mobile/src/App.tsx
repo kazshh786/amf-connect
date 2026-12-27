@@ -22,6 +22,7 @@ import { createClient, processLock, type SupabaseClient } from '@supabase/supaba
 import {
   AmfClient,
   ApiError,
+  planMatchesActivity,
   type Announcement,
   type AppConfig,
   type Attendance,
@@ -52,6 +53,7 @@ import {
   type StaffingContext,
 } from './selectors';
 import { Badge, Button, Card, Chips, Empty, Field, Sheet, palette, styles as s } from './ui';
+import { Curriculum, type CurriculumIntent } from './Curriculum';
 
 type Tab = 'Home' | 'Schedule' | 'Learning' | 'Inbox' | 'More';
 type SheetName =
@@ -116,6 +118,8 @@ function ConnectApp() {
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [data, setData] = useState<Bootstrap | null>(null);
   const [tab, setTab] = useState<Tab>('Home');
+  const [learningView, setLearningView] = useState<'classwork' | 'curriculum'>('classwork');
+  const [curriculumIntent, setCurriculumIntent] = useState<CurriculumIntent | null>(null);
   const [role, setRole] = useState<Role>('admin');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -373,17 +377,26 @@ function ConnectApp() {
 
   async function mutate(command: Command, message = 'Saved') {
     if (busyRef.current) return false;
+    const generation = requestGeneration.current;
+    const accountId = currentAccount.current;
+    const current = () =>
+      generation === requestGeneration.current && accountId === currentAccount.current;
     busyRef.current = true;
     setBusy(true);
     setError('');
     try {
-      await client.command(command);
+      const token = await client.token();
+      if (!current()) return false;
+      await new AmfClient(client.baseUrl, () => token).command(command);
+      if (!current()) return false;
       await refresh();
+      if (!current()) return false;
       setNotice(message);
       return true;
     } catch (err) {
-      setError(safeError(err));
+      if (!current()) return false;
       if (err instanceof ApiError && err.status === 409) await refresh();
+      if (current()) setError(safeError(err));
       return false;
     } finally {
       busyRef.current = false;
@@ -1211,6 +1224,33 @@ function ConnectApp() {
                         .join(' · ')}
                     </Text>
                   )}
+                  {role !== 'parent' &&
+                    data.lessonPlans
+                      .filter((plan) => planMatchesActivity(plan, session, item))
+                      .map((plan) => (
+                        <View key={plan.id} style={a.divided}>
+                          <View style={s.between}>
+                            <Text style={[s.h3, s.grow]}>
+                              {groupsText([plan.groupId])} · {plan.title}
+                            </Text>
+                            <Badge text={plan.status} />
+                          </View>
+                          <Button
+                            label="Open lesson plan"
+                            secondary
+                            onPress={() => {
+                              setCurriculumIntent({
+                                planId: plan.id,
+                                groupId: plan.groupId,
+                                date: session.date,
+                                nonce: Date.now(),
+                              });
+                              setLearningView('curriculum');
+                              setTab('Learning');
+                            }}
+                          />
+                        </View>
+                      ))}
                 </Card>
               ))
             ) : (
@@ -1229,6 +1269,33 @@ function ConnectApp() {
   }
   function Learning() {
     if (!data) return null;
+    if (role !== 'parent' && learningView === 'curriculum')
+      return (
+        <>
+          <Chips
+            values={[
+              { value: 'classwork', label: 'Classwork & registers' },
+              { value: 'curriculum', label: 'Curriculum' },
+            ]}
+            value={learningView}
+            onChange={setLearningView}
+          />
+          <Curriculum
+            key={`${data.actor.id}:${role}`}
+            data={data}
+            client={client}
+            role={role}
+            busy={busy}
+            privacyShield={privacyShield}
+            intent={curriculumIntent}
+            consumeIntent={() => setCurriculumIntent(null)}
+            mutate={mutate}
+            refresh={refresh}
+            error={error}
+            clearError={() => setError('')}
+          />
+        </>
+      );
     const pupilGroups = new Set(children.flatMap((child) => child.groupIds));
     const lessonList = data.lessons.filter((lesson) =>
       role === 'parent'
@@ -1242,6 +1309,14 @@ function ConnectApp() {
         </Text>
         {role !== 'parent' && (
           <>
+            <Chips
+              values={[
+                { value: 'classwork', label: 'Classwork & registers' },
+                { value: 'curriculum', label: 'Curriculum' },
+              ]}
+              value={learningView}
+              onChange={setLearningView}
+            />
             {SessionPicker()}
             <Text style={s.h2}>Teaching groups</Text>
             {teachingGroups.map((group) => (
