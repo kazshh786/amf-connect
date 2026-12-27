@@ -1,0 +1,40 @@
+# Release verification — 27 December 2026
+
+AMF Connect 0.2.0 was built and exercised locally with synthetic records. The public WordPress site, KSOS services and live messaging providers were not changed.
+
+## Automated checks
+
+| Area | Passing checks | Evidence covered |
+| --- | ---: | --- |
+| Core API | 32 | Authentication, MFA decisions, role/child/class boundaries, register authority, parent absence, optimistic concurrency, draft isolation, cover eligibility, fee idempotency, device ownership, RLS and durable local reopening |
+| Account and operational API | 11 | Account versions, self-lockout prevention, deactivation, invitation reservation/uncertainty, cancellation, staffing alert deduplication and trusted-proxy rate limits |
+| Scheduling domain | 12 | Eighteen groups, Sunday validation, overlap rules, confirmation/arrival separation, clearance and cover |
+| Email/push and automation | 17 | Private recipients, escaping, bounded retries, changed-address suppression, raw webhook verification, event reconciliation, expired receipts, token-registration races, UK dates and reminder deduplication |
+| Built web application | 10 | Administrator modules, multi-role access, absence-to-cover, parent acknowledgement/absence, Jashan publish/export/cancel, partial payments, broadcast previews, account archive, delayed identity responses and phone navigation |
+| Native selectors/session storage | 8 | UK dates, cancelled-session selection, role presentation, links, integer balances, secure chunked storage and failed-write recovery |
+
+Root and native strict TypeScript checks pass. The Vite production build passes, and a frozen pnpm installation succeeds. A production dependency audit found no known reported vulnerabilities at verification time; this is not a guarantee about all security properties. Production web screenshots were inspected at desktop width and a 390-pixel phone viewport, with no JavaScript runtime errors during capture.
+
+Both native iOS and Android Metro/Hermes exports were completed, approximately 2.4 MB per platform. These are application bundles, not signed store binaries.
+
+The full 71-check backend/domain/delivery suite passed before the final additional external-database demo guard. The updated 32-test core API suite then verified that guard and the final API state. Browser and native checks were run against the integrated application. Subsequent changes to credentials or infrastructure require their own staging checks.
+
+## Implementation defects corrected during review
+
+- Delayed responses from a previous browser identity no longer replace the current account's workspace.
+- Staff availability updates no longer publish draft checklist definitions.
+- Editing a Sunday does not stop reminders for its still-published programme.
+- Automatic confirmation reminders stop when Sunday teaching starts.
+- Account email changes suppress stale queued destinations.
+- Unmatched webhook events and expired push receipts cannot starve legitimate outcomes.
+- Delayed invalid-device receipts cannot erase a newer registration for the same phone.
+- Receipt-level push rate limits retry within bounded count/time limits.
+- Empty programmes do not display a false positive staffing-success message.
+- Small muted text and operational status colours were darkened to readable contrast.
+- Demo startup ignores inherited live connection credentials and rejects external database connections.
+
+## Release boundaries
+
+No real Supabase login session, hosted PostgreSQL runtime role, AMF sender domain, live email, physical-device push, signed native binary, app-store submission or production backup restore was exercised. Provider-facing tests use injected responses and local database state. Those integration checks require the Foundation's actual independent environment and authorised test accounts.
+
+The current site could not be reliably retrieved, so its original brand assets, media, content and redirects have not been migrated. The new Madrassa homepage is implemented with a provisional visual direction. Fee payments are recorded receipts, not card charges; operational HR does not include payroll; marketing delivery is blocked until consent management is added.

@@ -1,0 +1,17 @@
+[Unit]
+Description=AMF queued email and push delivery
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=amf
+Group=amf
+WorkingDirectory=/opt/amf-connect
+EnvironmentFile=/opt/amf-connect/.env
+ExecStart=/usr/bin/node --import tsx scripts/deliveries.ts
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+TimeoutStartSec=5min

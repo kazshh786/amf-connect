@@ -7,6 +7,50 @@
   },
   "packageManager": "pnpm@11.13.1",
   "scripts": {
-    "test": "node --test packages/domain/*.test.mjs"
+    "dev": "node --import tsx scripts/dev.ts",
+    "dev:api": "node --watch --import tsx apps/api/src/server.ts",
+    "dev:web": "vite --config apps/web/vite.config.ts",
+    "build": "vite build --config apps/web/vite.config.ts",
+    "start": "node --env-file-if-exists=.env --import tsx apps/api/src/server.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --import tsx --test --test-concurrency=1 packages/domain/*.test.mjs apps/api/tests/*.test.ts scripts/*.test.ts",
+    "test:domain": "node --test packages/domain/*.test.mjs",
+    "test:e2e": "playwright test",
+    "worker": "node --env-file-if-exists=.env --import tsx scripts/deliveries.ts",
+    "automation": "node --env-file-if-exists=.env --import tsx scripts/automation.ts",
+    "db:bootstrap": "node --env-file-if-exists=.env --import tsx scripts/bootstrap-account.ts",
+    "db:migrate": "node --env-file-if-exists=.env --import tsx scripts/migrate.ts",
+    "verify": "pnpm typecheck && pnpm test && pnpm build"
+  },
+  "version": "0.2.0",
+  "dependencies": {
+    "@amf/contracts": "workspace:*",
+    "@electric-sql/pglite": "0.6.4",
+    "@fastify/cors": "11.4.3",
+    "@fastify/helmet": "13.2.1",
+    "@fastify/rate-limit": "11.3.1",
+    "@fastify/static": "11.0.0",
+    "@fontsource/dm-sans": "6.0.0",
+    "@fontsource/manrope": "6.0.0",
+    "@supabase/supabase-js": "2.121.0",
+    "fastify": "5.12.10",
+    "lucide-react": "1.96.0",
+    "pg": "8.23.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "svix": "2.11.2",
+    "tsx": "4.23.16",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "24.19.5",
+    "@types/pg": "8.23.1",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "prettier": "3.10.3",
+    "typescript": "5.9.3",
+    "vite": "8.4.6"
   }
 }
