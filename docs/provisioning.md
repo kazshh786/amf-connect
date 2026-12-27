@@ -58,14 +58,24 @@ The dashboard's actual session-pooler endpoint is `aws-1-eu-west-2.pooler.supaba
 
 These settings prepare the intended origin; they do not deploy a website, change DNS, create an administrator or send an invitation.
 
+## Private staging preparation
+
+The operator enrolled the existing VPS and enabled a single writable application directory, `/opt/amf-connect-staging`. The reviewed `2083e61` checkout is in its `app` subdirectory and the image `amf-connect-staging:2083e61` built successfully on that host. The protected `.env.staging` is outside the build context, mode `0600`. No AMF application container has been started yet; its database password is still required.
+
+The dedicated `amf_staging_runtime` login is provisioned with inherited `amf_app` access and a 15-connection limit. Catalog verification confirms no superuser, RLS bypass, database/role creation or replication privileges, and no ownership of AMF objects. Its password must be set by the operator using the AMF dashboard's custom-role password form, then entered directly into the secure server input. Neither migration contains a password.
+
+SSL enforcement is enabled for the AMF database. The project's official CA certificate was downloaded from the dashboard's certificate link into `supabase-ca.crt`. A real connection from the VPS verified both the certificate chain and pooler hostname using TLS 1.3. This is a transport check; authenticated database reads and writes remain to be verified after credential setup.
+
+The host has Docker but no Compose plugin, so `deploy/staging/start.sh` prepares separate API and scheduler containers using plain Docker. It binds only `127.0.0.1:5100`, enforces disabled live delivery/invitations, and does not replace existing containers or networks. `deploy/staging/prepare-env.mjs` constructs the verified-TLS connection from the temporary secure password variable without printing the credential. See [operations.md](operations.md) for the credential and release gates.
+
 ## Remaining access and deployment work
 
-1. Establish the secure server connection. Dashboard access and the non-secret Auth settings above are complete; the connected database tool does not expose runtime credential management.
-2. Create a dedicated runtime login that inherits `amf_app`, is neither an owner nor a superuser, and has no `BYPASSRLS`. Put its connection string directly in the AMF server's secret configuration. Keep the migration-owner connection separate. Do not put passwords in migration history, Git, issues or chat.
-3. Use the confirmed provider connection details above and TLS with certificate verification. The dedicated runtime login still needs to be established and tested. See [Supabase's connection guide](https://supabase.com/docs/guides/database/connecting-to-postgres).
+1. Complete the dedicated runtime password setup through the prepared dashboard form and secure server input. Browser credential creation must be performed by the operator. The connected database tool does not expose that secure credential flow.
+2. Finalize the protected runtime connection and verify it using `amf_staging_runtime`, never the migration owner. Do not put passwords in migration history, Git, issues or chat.
+3. Test the actual runtime role through the confirmed provider endpoint with certificate verification and a rolled-back write transaction. See [Supabase's connection guide](https://supabase.com/docs/guides/database/connecting-to-postgres).
 4. Establish the first administrator's verified identity and MFA. The intended origin and exact invite/recovery redirects are configured, with public signup disabled. DNS has not been changed; add a private staging callback only after its actual access address is known.
-5. Enroll the chosen existing VPS in the now-connected SentinelX account, then inspect its permitted operations, capacity and proxy/port conflicts before installing an isolated AMF service. SentinelX's checked inventory contains no hosts or saved DNS integrations yet. DNS-provider access remains unverified. Keep the initial service bound to host loopback and use a private access route; the example public Nginx vhost is not a private staging gate. This repository's GitHub workflow verifies builds; it does not deploy them.
-6. Install the reminder and delivery schedules as well as the web/API service. The current Compose file starts the web/API container only; the documented systemd workers need the host-side Node runtime or equivalent container scheduling.
+5. Start the prepared private API container and establish an actual private browser access route. Keep the listener bound to host loopback; the example public Nginx vhost is not a private staging gate. This repository's GitHub workflow verifies builds; it does not deploy them.
+6. Start the independent scheduler container after API and database verification. The private staging helper runs automation and delivery processing sequentially with a 60-second interval; external delivery remains disabled. The legacy Compose and systemd examples remain alternatives, not additional jobs to install alongside this scheduler.
 7. Verify the actual runtime login, HTTPS readiness, real sign-in/MFA, role boundaries and a backup restore before loading family records. Configure the AMF email sender and test authorised delivery separately. Native signing and physical-device notification checks remain release work.
 
 See [operations.md](operations.md) for the runbook and [verification.md](verification.md) for the application test evidence and release boundaries.
