@@ -13,9 +13,14 @@ checkout. Do not run the Python command itself with `sudo`. It uses
 application image are required. No Compose or host PostgreSQL installation is
 needed. Both image tags must already be local; the script never pulls an image.
 
+The examples use the current private application image, `ae314f5`. The completed
+27 December 2026 rehearsal at 12:38:24 UTC used the earlier `9e900fc` image; its
+recorded [recovery evidence](../../docs/verification.md#backup-and-recovery-evidence)
+remains unchanged.
+
 ```bash
 python3 deploy/staging/recovery.py backup-and-rehearse \
-  --app-image amf-connect-staging:9e900fc --pg-image postgres:17.12-bookworm
+  --app-image amf-connect-staging:ae314f5 --pg-image postgres:17.12-bookworm
 ```
 
 The `pg_dump`, `pg_restore` and `postgres` binaries must all be version 17.12 or
@@ -27,7 +32,7 @@ running recovery. Run only a backup with:
 
 ```bash
 python3 deploy/staging/recovery.py backup \
-  --app-image amf-connect-staging:9e900fc --pg-image postgres:17.12-bookworm
+  --app-image amf-connect-staging:ae314f5 --pg-image postgres:17.12-bookworm
 ```
 
 To rehearse an earlier snapshot, replace the example filename with the exact
@@ -37,7 +42,7 @@ filename in the protected backup directory, never a target database URL.
 ```bash
 python3 deploy/staging/recovery.py rehearse \
   amf-schema-YYYYMMDDTHHMMSSZ-012345abcdef.amfenc \
-  --app-image amf-connect-staging:9e900fc --pg-image postgres:17.12-bookworm
+  --app-image amf-connect-staging:ae314f5 --pg-image postgres:17.12-bookworm
 ```
 
 Successful output contains the encrypted backup filename and, for a rehearsal,

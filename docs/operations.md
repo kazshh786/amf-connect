@@ -65,7 +65,7 @@ ssh -o ExitOnForwardFailure=yes -N -L 127.0.0.1:15100:127.0.0.1:5100 YOUR_SSH_AC
 
 Keep that terminal open and visit `http://127.0.0.1:15100/app` in Chrome on the same computer. A separate cloud browser does not share this local forward. SSH encrypts the connection between the two loopback listeners; no public DNS or reverse proxy change is needed. The application uses relative API URLs, so its API requests remain on the browser's same origin. Password sign-in needs no redirect callback; retain the configured Supabase redirects and do not request password-recovery or invitation emails through this temporary review address.
 
-The thirteen Chromium browser checks in [CI run 52108558576](https://github.com/kazshh786/amf-connect/actions/runs/52108558576) passed with the built application served at HTTP loopback and the default Helmet headers: the test server does not enable `loopbackPreview`. The operator also entered the actual private workspace through Termius forwarding on 27 December 2026. Provider sign-in, verified TOTP and successful authenticated API responses confirmed the first administrator's access; see [the deployment record](provisioning.md#first-administrator-access-verified). Each additional teacher or parent identity still needs its own access check.
+The thirteen Chromium browser checks in [CI run 52110970047](https://github.com/kazshh786/amf-connect/actions/runs/52110970047) passed with the built application served at HTTP loopback and the default Helmet headers: the test server does not enable `loopbackPreview`. The operator also entered the actual private workspace through Termius forwarding on 27 December 2026. Provider sign-in, verified TOTP and successful authenticated API responses confirmed the first administrator's access; see [the deployment record](provisioning.md#first-administrator-access-verified). Each additional teacher or parent identity still needs its own access check.
 
 #### Optional loopback header configuration
 
@@ -97,11 +97,17 @@ Automation uses **Europe/London**, including British Summer Time. Staff confirma
 
 Fees and notice acknowledgements have deduplicated reminders. Leave approval and material availability changes affect staffing immediately. Communications queued in demo remain previews and cannot be sent by the live worker.
 
+Operations and Staff & cover use the published programme when one exists, including on native screens. Working timetable changes remain in Schedule until publication. Cover actions carry the selected programme's explicit target and captured version: published cover updates the operational programme, while working cover remains a draft. Availability and arrival are separate values; recording arrival does not make an unavailable teacher eligible for cover.
+
+Registers also follow the published programme's date, status and scheduled groups. A draft that removes an existing class does not close its current register, and a draft that adds a class does not open a register before publication. Completed-session corrections remain subject to staff permissions. Check and publish the intended programme before asking teachers or parents to act on a changed timetable.
+
 ## 7. Native app release
 
 Follow `apps/mobile/README.md`. Install its independent dependencies with `npm ci`. Run strict typechecking and unit tests, then export both platforms to verify the Metro application. A Metro export is not an App Store/Google Play binary. Signed builds require the Foundation's Apple Developer/Google Play and Expo project configuration, bundle/package identifiers, app icons, privacy statements and real-device notification checks.
 
 Set `EXPO_PUBLIC_AMF_API_URL` to the HTTPS AMF API origin. It is a public address, never a credential. Web account setup/recovery completes before native sign-in. Parent/teacher users have role-appropriate native workspaces; detailed organisation setup remains easiest in the web administrator workspace.
+
+The native administrator's operational and Teacher/Parent views use the published programme where available. Coverage and candidate results remain tied to the account, workspace, Sunday, target and version that requested them; a delayed result from a prior context cannot become an actionable cover choice. Verify this behavior on physical devices as part of release testing; automated selectors and successful platform exports do not establish a signed or installed app.
 
 ## 8. Recovery and release evidence
 
