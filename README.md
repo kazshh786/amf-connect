@@ -77,6 +77,8 @@ For class planning, Tarbiyah links and cover-teacher resources, see [docs/curric
 
 For Material 3 text roles, enlargement, contrast and verification boundaries, see [docs/typography.md](docs/typography.md).
 
+For the Sunday day calendar, persistent staff panel, week navigation and lesson-plan links, see [docs/sunday-calendar.md](docs/sunday-calendar.md).
+
 ## Production setup
 
 Use Cloudflare and/or an AMF VPS. A single origin serving the web application and `/v1` API simplifies authentication, CORS and deployment. `connect.almahdifoundation.org.uk` is the proposed portal hostname; no DNS change has been made. Keep the public WordPress site in place until its content/assets and redirects are migrated and approved.

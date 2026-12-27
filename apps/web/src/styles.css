@@ -527,6 +527,8 @@ input[type='time'] {
   min-width: 0;
   display: flex;
   flex-direction: column;
+  container-type: inline-size;
+  container-name: workspace;
 }
 .app-topbar {
   border-bottom: 1px solid var(--line);
@@ -5129,5 +5131,101 @@ textarea::placeholder {
   }
   .curriculum-topic-actions {
     grid-column: 1;
+  }
+}
+
+/* The persistent calendar gets its own column; page content responds to its available width. */
+@media (min-width: 80rem) {
+  .app-shell.has-calendar {
+    grid-template-columns: 16.5rem minmax(0, 1fr) 3.5rem;
+  }
+  .app-shell.has-calendar.calendar-expanded {
+    grid-template-columns: 16.5rem minmax(0, 1fr) 22rem;
+  }
+}
+.calendar-toggle {
+  min-height: 2.75rem;
+  flex-shrink: 0;
+}
+@media (min-width: 80rem) {
+  @container workspace (max-width: 62rem) {
+    .dashboard-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .metrics,
+    .metrics.three,
+    .student-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .teacher-confirm {
+      align-items: flex-start;
+      flex-direction: column;
+    }
+    .curriculum-toolbar {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .curriculum-scope {
+      grid-column: 1 / -1;
+      padding-top: 0;
+    }
+    .curriculum-module-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .curriculum-topic-row {
+      grid-template-columns: 2.5em minmax(0, 1fr);
+      gap: 16px;
+    }
+    .curriculum-topic-actions {
+      grid-column: 2;
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .curriculum-summary {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .curriculum-summary > div:nth-child(3) {
+      border-left: 0;
+    }
+    .curriculum-summary > div:nth-child(n + 3) {
+      border-top: 1px solid #d6e0ce;
+    }
+  }
+  @container workspace (max-width: 42rem) {
+    .page-heading,
+    .readiness-banner {
+      align-items: flex-start;
+      flex-wrap: wrap;
+    }
+    .student-grid,
+    .lesson-grid,
+    .curriculum-toolbar {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .curriculum-plan-row {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 12px;
+    }
+    .curriculum-plan-actions {
+      align-items: flex-start;
+    }
+    .messenger {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .thread-list {
+      border-right: 0;
+      border-bottom: 1px solid var(--line);
+      max-height: 16rem;
+      overflow-y: auto;
+    }
+    .curriculum-module-grid {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+    }
+    .curriculum-topic-row {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .curriculum-topic-actions {
+      grid-column: 1;
+    }
   }
 }
