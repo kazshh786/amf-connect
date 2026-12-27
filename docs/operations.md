@@ -57,17 +57,21 @@ Set `APP_ORIGIN` to the exact HTTPS origin. Configure trusted-proxy handling for
 
 ### Private review through an SSH local forward
 
-For an operator reviewing the service from their own computer, keep the VPS listener published only at `127.0.0.1:5100`. Set the dedicated staging environment to `APP_ORIGIN=http://127.0.0.1:15100` and `AMF_LOOPBACK_PREVIEW=true`, then recreate the staging API with that configuration. Retain production mode, real authentication, administrator MFA, and disabled live delivery/invitations. Open the forward using an existing authorised SSH account:
+The preferred private review path uses Chrome on the operator's own computer and an existing authorised SSH account. Keep the VPS listener published only at `127.0.0.1:5100`, retain the configured HTTPS `APP_ORIGIN`, and leave `AMF_LOOPBACK_PREVIEW` unset or `false`. Production mode, real authentication, administrator MFA, the existing security headers, and disabled live delivery/invitations remain in place. Open the forward from that computer:
 
 ```sh
-ssh -N -L 127.0.0.1:15100:127.0.0.1:5100 YOUR_SSH_ACCOUNT@YOUR_VPS_HOST
+ssh -o ExitOnForwardFailure=yes -N -L 127.0.0.1:15100:127.0.0.1:5100 YOUR_SSH_ACCOUNT@YOUR_VPS_HOST
 ```
 
-Keep that terminal open and visit `http://127.0.0.1:15100/app` on the same computer. The SSH connection carries traffic between the two loopback listeners. This changes no public DNS and requires no public reverse proxy. The setting does not bind or firewall the server by itself; retain the loopback-only Docker port publication.
+Keep that terminal open and visit `http://127.0.0.1:15100/app` in Chrome on the same computer. A separate cloud browser does not share this local forward. SSH encrypts the connection between the two loopback listeners; no public DNS or reverse proxy change is needed. The application uses relative API URLs, so its API requests remain on the browser's same origin. Password sign-in needs no redirect callback; retain the configured Supabase redirects and do not request password-recovery or invitation emails through this temporary review address.
 
-The preview flag defaults to false. When explicitly enabled, the application accepts only a canonical `http` origin using the exact host `localhost`, `127.0.0.1` or `[::1]`, with an optional port and trailing slash. Credentials, other paths, query strings, fragments, alternative IP notation and public hosts are rejected at startup. Only the HTTPS upgrade CSP directive and HSTS header are disabled for this configuration; other security headers, account authorization and MFA remain active. Production invitation delivery still requires an HTTPS origin. Password sign-in needs no redirect callback; do not send password-recovery or invitation emails through this temporary preview.
+The eleven Chromium browser checks in [CI run 52102233283](https://github.com/kazshh786/amf-connect/actions/runs/52102233283) passed with the built application served at HTTP loopback and the default Helmet headers: the test server does not enable `loopbackPreview`. That supports this Chrome review path, but does not verify the operator's actual SSH tunnel, real Supabase sign-in or administrator MFA enrolment. Verify those steps on the deployed service before recording them as complete.
 
-For a normal HTTPS release, remove `AMF_LOOPBACK_PREVIEW` or set it to `false`, set the actual HTTPS `APP_ORIGIN`, and recreate the API. The HTTPS headers return to their defaults.
+#### Optional loopback header configuration
+
+`AMF_LOOPBACK_PREVIEW` is a separate opt-in configuration and is not enabled for the current rollout. Changing to it requires deliberate operator approval because it removes the HTTPS upgrade CSP directive and HSTS header. If separately approved for a specific private setup, use an exact HTTP loopback `APP_ORIGIN`, retain the loopback-only Docker port publication, and recreate the staging API with `AMF_LOOPBACK_PREVIEW=true`. The setting does not bind or firewall the server by itself.
+
+This optional mode accepts only a canonical `http` origin using the exact host `localhost`, `127.0.0.1` or `[::1]`, with an optional port and trailing slash. Credentials, other paths, query strings, fragments, alternative IP notation and public hosts are rejected at startup. Other security headers, account authorization and MFA remain active, and production invitation delivery still requires an HTTPS origin. For a normal HTTPS release, leave this flag unset or `false`; if the optional mode was previously enabled, restore the HTTPS `APP_ORIGIN` and recreate the API to restore the default HTTPS headers.
 
 Serve the existing WordPress site separately during the transition. This release's CMS is plain text. Existing media, historical pages, donation flows and redirects need a separate content inventory before the root domain is switched.
 
