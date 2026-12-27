@@ -39,12 +39,14 @@ CREATE TABLE IF NOT EXISTS amf.outbox (
  sent_at timestamptz
 );
 CREATE INDEX IF NOT EXISTS amf_outbox_pending ON amf.outbox(status,available_at);
+CREATE INDEX IF NOT EXISTS amf_outbox_recipient ON amf.outbox(recipient_id);
 CREATE TABLE IF NOT EXISTS amf.push_devices (
  token text PRIMARY KEY,
  account_id text NOT NULL REFERENCES amf.accounts(id) ON DELETE CASCADE,
  platform text NOT NULL CHECK(platform IN ('ios','android')),
  updated_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE INDEX IF NOT EXISTS amf_push_devices_account ON amf.push_devices(account_id);
 ALTER TABLE amf.metadata ENABLE ROW LEVEL SECURITY;
 ALTER TABLE amf.accounts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE amf.entities ENABLE ROW LEVEL SECURITY;
