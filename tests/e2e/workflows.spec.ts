@@ -1,5 +1,5 @@
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
-import type { Bootstrap } from '../../packages/contracts/src/index';
+import type { Bootstrap, Command, Session } from '../../packages/contracts/src/index';
 async function state(request: APIRequestContext, identity = 'admin'): Promise<Bootstrap> {
   const r = await request.get('/v1/bootstrap', {
     headers: { Authorization: `Bearer demo:${identity}` },
@@ -115,6 +115,241 @@ test('teacher absence creates a visible gap and administrator assigns eligible c
     'admin',
   );
   await expect(page.locator('.gap').filter({ hasText: 'Urdu Group 1' })).toHaveCount(0);
+});
+
+test('published staffing and cover stay separate from a pending schedule draft', async ({
+  page,
+  request,
+}) => {
+  const send = async (command: Command) => {
+    const result = await request.post('/v1/commands', {
+      headers: { Authorization: 'Bearer demo:admin' },
+      data: command,
+    });
+    expect(result.ok(), await result.text()).toBeTruthy();
+  };
+  const before = await state(request);
+  const session: Session = {
+    id: 'browser-published-cover',
+    date: sundayAfter(before.sessions[0]!.date, 56),
+    title: 'Published cover Sunday',
+    status: 'draft',
+    version: 0,
+    responses: {},
+    tasks: [],
+    items: [
+      {
+        id: 'browser-urdu',
+        title: 'Published Urdu lesson',
+        kind: 'Lesson',
+        start: '10:00',
+        end: '10:40',
+        location: 'Teaching room',
+        visibility: 'groups',
+        groupIds: ['urdu/1'],
+        instructions: '',
+        slots: [
+          { id: 'browser-urdu-teacher', role: 'teacher', groupId: 'urdu/1', staffId: 'teacher' },
+        ],
+      },
+      {
+        id: 'browser-briefing',
+        title: 'Published staff briefing',
+        kind: 'Staff',
+        start: '09:45',
+        end: '10:00',
+        location: 'Staff room',
+        visibility: 'staff',
+        groupIds: [],
+        instructions: '',
+        slots: [],
+      },
+    ],
+  };
+  await send({ type: 'session.save', session });
+  const created = (await state(request)).sessions.find((s) => s.id === session.id)!;
+  await send({ type: 'session.publish', sessionId: session.id, expectedVersion: created.version });
+  for (const staffId of ['admin', 'teacher-2'])
+    await send({
+      type: 'response.save',
+      sessionId: session.id,
+      staffId,
+      response: { availability: 'confirmed', arrival: 'checked_in' },
+    });
+  await send({
+    type: 'response.save',
+    sessionId: session.id,
+    staffId: 'teacher',
+    response: { availability: 'unavailable', arrival: 'checked_in' },
+  });
+  const published = (await state(request)).sessions.find((s) => s.id === session.id)!;
+  const draft: Session = {
+    ...published,
+    title: 'Draft Jashan Sunday',
+    date: sundayAfter(session.date),
+    status: 'draft',
+    items: [
+      {
+        ...session.items[0]!,
+        title: 'Draft Jashan proposal',
+        kind: 'Jashan',
+        start: '11:00',
+        end: '11:40',
+        slots: [
+          { ...session.items[0]!.slots[0]!, staffId: 'teacher-2' },
+          { id: 'browser-draft-supervisor', role: 'supervisor', staffId: 'admin' },
+        ],
+      },
+      { ...session.items[1]!, title: 'Draft staff briefing' },
+    ],
+  };
+  await send({ type: 'session.save', session: draft, expectedVersion: published.version });
+
+  await page.goto('/app');
+  await page.getByLabel('Sunday session').selectOption(session.id);
+  await expect(
+    page.getByText('Separate draft changes are waiting in Schedule.', { exact: false }),
+  ).toBeVisible();
+  await expect(
+    page.locator('.metric').filter({ hasText: 'Staff expected' }).locator('strong'),
+  ).toHaveText('1');
+  await expect(page.locator('.gap').filter({ hasText: 'Published Urdu lesson' })).toBeVisible();
+  await expect(page.getByText('Draft Jashan proposal', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Live arrivals', exact: true }).click();
+  await expect(page.locator('.gap').filter({ hasText: 'Published Urdu lesson' })).toContainText(
+    'Unavailable',
+  );
+
+  await nav(page, 'Staff & cover');
+  await expect(page.getByLabel('Teacher 01 availability')).toHaveValue('unavailable');
+  await expect(page.getByLabel('Teacher 01 arrival')).toHaveValue('checked_in');
+  await page.getByLabel('Teacher 01 arrival').selectOption('late');
+  await expect(page.getByRole('status')).toContainText('Arrival updated.');
+  await expect(page.getByLabel('Teacher 01 availability')).toHaveValue('unavailable');
+  await expect(page.getByLabel('Teacher 01 arrival')).toHaveValue('late');
+  await page.getByRole('button', { name: 'Live arrivals', exact: true }).click();
+  const current = await state(request);
+  const live = current.publishedSessions!.find((s) => s.id === session.id)!;
+  const working = current.sessions.find((s) => s.id === session.id)!;
+  expect(working.status).toBe('draft');
+  const candidates = page.waitForRequest(
+    (r) => new URL(r.url()).pathname.endsWith('/cover') && r.url().includes(session.id),
+  );
+  await page
+    .locator('.gap')
+    .filter({ hasText: 'Published Urdu lesson' })
+    .getByRole('button', { name: 'Find cover' })
+    .click();
+  expect(new URL((await candidates).url()).searchParams.get('target')).toBe('published');
+  const modal = page.getByRole('dialog');
+  await expect(modal).toContainText(`Revision ${live.version}`);
+  await expect(modal).toContainText('This updates cover on the published programme.');
+  const commandRequest = page.waitForRequest(
+    (r) => r.url().endsWith('/v1/commands') && r.method() === 'POST',
+  );
+  await modal
+    .locator('.person-row')
+    .filter({ hasText: 'AMF Administrator' })
+    .getByRole('button', { name: 'Assign cover' })
+    .click();
+  expect((await commandRequest).postDataJSON()).toMatchObject({
+    type: 'cover.assign',
+    sessionId: session.id,
+    target: 'published',
+    expectedVersion: live.version,
+  });
+  await expect(modal).toHaveCount(0);
+  await expect(page.getByRole('status')).toContainText(
+    'Cover assigned to the published programme.',
+  );
+  await expect(page.getByText('All staffing slots covered', { exact: true })).toBeVisible();
+  const after = await state(request);
+  const afterDraft = after.sessions.find((s) => s.id === session.id)!;
+  const afterLive = after.publishedSessions!.find((s) => s.id === session.id)!;
+  expect(afterDraft).toMatchObject({
+    status: 'draft',
+    date: draft.date,
+    title: draft.title,
+    items: draft.items,
+  });
+  expect(afterLive).toMatchObject({
+    status: 'published',
+    date: session.date,
+    title: session.title,
+  });
+  expect(afterLive.items[0]!.slots[0]!.staffId).toBe('admin');
+
+  await page.getByLabel('Workspace', { exact: true }).selectOption('teacher');
+  await expect(
+    page.getByRole('heading', { name: 'Will you be joining us?', exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText('Published Urdu lesson', { exact: true })).toBeVisible();
+  await expect(page.getByText('Published staff briefing', { exact: true })).toBeVisible();
+  await expect(page.getByText('Draft staff briefing', { exact: true })).toHaveCount(0);
+  await nav(page, 'My timetable');
+  await expect(page.getByText('Published Urdu lesson', { exact: true })).toBeVisible();
+  await expect(page.getByText('Draft Jashan proposal', { exact: true })).toHaveCount(0);
+  await page.getByLabel('Workspace', { exact: true }).selectOption('admin');
+  await nav(page, 'Schedule');
+  await expect(page.getByText('Draft Jashan proposal', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Publish programme', exact: true })).toBeVisible();
+  await expect(
+    page.getByText('Schedule changes and cover assignments here are saved to the draft.', {
+      exact: false,
+    }),
+  ).toBeVisible();
+});
+
+test('Add staff creates a teacher account and a safe unapproved staff profile', async ({
+  page,
+  request,
+}) => {
+  const invitations: string[] = [];
+  page.on('request', (r) => {
+    if (r.url().includes('/invite')) invitations.push(r.url());
+  });
+  await page.goto('/app');
+  await nav(page, 'Staff & cover');
+  await page.getByRole('button', { name: 'Add staff', exact: true }).click();
+  const form = page.getByRole('dialog');
+  await expect(
+    form.getByRole('heading', { name: 'Create a teacher account', exact: true }),
+  ).toBeVisible();
+  await expect(form.getByLabel('Teacher', { exact: true })).toBeChecked();
+  await expect(form.getByLabel('Admin', { exact: true })).not.toBeChecked();
+  await expect(form.getByLabel('Parent', { exact: true })).not.toBeChecked();
+  await form.getByLabel('Full name').fill('Browser Test Staff');
+  await form.getByLabel('Email address').fill('browser-staff@example.invalid');
+  await form.getByRole('button', { name: 'Create account', exact: true }).click();
+  await expect(form).toHaveCount(0);
+  const row = page.getByRole('row').filter({ hasText: 'Browser Test Staff' });
+  await expect(row).toBeVisible();
+  const data = await state(request);
+  const staff = data.staff.find((s) => s.email === 'browser-staff@example.invalid')!;
+  expect(staff).toMatchObject({
+    active: true,
+    approvedRoles: [],
+    approvedGroups: [],
+    safeguardingCleared: false,
+  });
+  const result = await request.get('/v1/accounts', {
+    headers: { Authorization: 'Bearer demo:admin' },
+  });
+  const account = (await result.json()).accounts.find((a: any) => a.id === staff.userId);
+  expect(account).toMatchObject({
+    name: 'Browser Test Staff',
+    roles: ['teacher'],
+    active: true,
+    groupIds: [],
+  });
+  expect(account.authSubject).toBeFalsy();
+  expect(invitations).toEqual([]);
+  await row.getByRole('button', { name: 'Manage', exact: true }).click();
+  const profile = page.getByRole('dialog');
+  await expect(profile.getByLabel('Linked account').locator('option')).toHaveCount(2);
+  await expect(profile.getByLabel('Linked account')).toHaveValue(staff.userId);
+  await expect(profile.getByLabel('Approved safeguarding clearance recorded')).not.toBeChecked();
+  await expect(profile.getByLabel('Teacher', { exact: true })).not.toBeChecked();
 });
 
 test('parent acknowledges a notice and reports absence only for their child', async ({

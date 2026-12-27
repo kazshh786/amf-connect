@@ -1,4 +1,5 @@
 import { AbsenceForm } from './modules';
+import { StaffAccountForm } from './Accounts';
 import { downloadCalendar } from './calendar';
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -23,6 +24,7 @@ import type {
   Coverage,
   ScheduleItem,
   Session,
+  SessionTarget,
   Staff,
   StaffResponse,
   Availability,
@@ -61,49 +63,109 @@ const groupLabel = (p: ViewProps, id?: string | null) => {
 };
 const staffLabel = (p: ViewProps, id?: string | null) =>
   p.data.staff.find((s) => s.id === id)?.name || 'Unassigned';
-export function useCoverage(p: ViewProps, mode: 'planned' | 'live') {
-  const [value, setValue] = useState<Coverage | null>(null);
-  const [error, setError] = useState('');
+
+function operationalContext(p: ViewProps) {
+  const published = p.data.publishedSessions?.find((s) => s.id === p.session?.id);
+  const target: SessionTarget = published ? 'published' : 'working';
+  const operations: ViewProps = {
+    ...p,
+    session: published || p.session,
+    data: {
+      ...p.data,
+      sessions: p.data.sessions.map(
+        (s) => p.data.publishedSessions?.find((published) => published.id === s.id) || s,
+      ),
+    },
+  };
+  return { operations, target, pendingDraft: !!published && p.session?.status === 'draft' };
+}
+
+function OperationalProgramme({
+  session,
+  target,
+  pendingDraft,
+}: {
+  session: Session | null;
+  target: SessionTarget;
+  pendingDraft: boolean;
+}) {
+  if (!session) return null;
+  const closed = ['cancelled', 'completed'].includes(session.status);
+  return (
+    <div className="notice">
+      <Badge value={closed || target === 'published' ? session.status : 'draft'} />{' '}
+      {closed
+        ? `This Sunday is ${session.status}. Availability, arrival and cover changes are closed.`
+        : target === 'published'
+          ? 'Staffing and cover use the published programme.'
+          : 'Draft programme: staffing and cover are for planning until you publish.'}
+      {pendingDraft && ' Separate draft changes are waiting in Schedule.'}
+    </div>
+  );
+}
+
+export function useCoverage(p: ViewProps, mode: 'planned' | 'live', target: SessionTarget) {
+  const [result, setResult] = useState<{
+    session: Session;
+    mode: 'planned' | 'live';
+    target: SessionTarget;
+    value: Coverage | null;
+    error: string;
+  } | null>(null);
   useEffect(() => {
     let stopped = false;
-    setValue(null);
-    setError('');
-    if (p.session)
+    const session = p.session;
+    if (session)
       p.client
-        .coverage(p.session.id, mode)
+        .coverage(session.id, mode, target)
         .then((v) => {
-          if (!stopped) setValue(v);
+          if (!stopped) setResult({ session, mode, target, value: v, error: '' });
         })
         .catch((e) => {
-          if (!stopped) setError(e.message);
+          if (!stopped) setResult({ session, mode, target, value: null, error: e.message });
         });
     return () => {
       stopped = true;
     };
-  }, [p.session, p.client, mode]);
-  return { value, error };
+  }, [p.session, p.client, mode, target]);
+  const current =
+    result?.session === p.session && result?.mode === mode && result?.target === target;
+  return { value: current ? result.value : null, error: current ? result.error : '' };
 }
 export function CoverChooser({
   p,
   itemId,
   slotId,
+  target,
 }: {
   p: ViewProps;
   itemId: string;
   slotId: string;
+  target: SessionTarget;
 }) {
   const [staff, setStaff] = useState<Staff[] | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
+    let stopped = false;
     p.client
-      .candidates(p.session!.id, itemId, slotId)
-      .then((r) => setStaff(r.staff))
-      .catch((e) => setError(e.message));
-  }, []);
+      .candidates(p.session!.id, itemId, slotId, target)
+      .then((r) => {
+        if (!stopped) setStaff(r.staff);
+      })
+      .catch((e) => {
+        if (!stopped) setError(e.message);
+      });
+    return () => {
+      stopped = true;
+    };
+  }, [p.client, p.session, itemId, slotId, target]);
   return (
     <div className="stack">
       <Warning>
-        Only approved staff who are available and have no overlapping assignment are offered.
+        Only approved staff who are available and have no overlapping assignment are offered.{' '}
+        {target === 'published'
+          ? 'This updates cover on the published programme.'
+          : 'This saves cover to the draft. Publish the programme to share it with staff.'}
       </Warning>
       {error && (
         <p role="alert" className="error-text">
@@ -136,9 +198,12 @@ export function CoverChooser({
                       itemId,
                       slotId,
                       staffId: s.id,
+                      target,
                       expectedVersion: p.session!.version,
                     },
-                    'Cover assigned.',
+                    target === 'published'
+                      ? 'Cover assigned to the published programme.'
+                      : 'Cover saved to the draft. Publish the programme when it is ready.',
                   )
                 )
                   p.close();
@@ -157,20 +222,22 @@ export function CoverChooser({
     </div>
   );
 }
-export function openCover(p: ViewProps, itemId: string, slotId: string) {
+export function openCover(p: ViewProps, itemId: string, slotId: string, target: SessionTarget) {
   p.open(
     'Arrange staff cover',
-    <CoverChooser p={p} itemId={itemId} slotId={slotId} />,
-    'A replacement must meet the requirements for this activity.',
+    <CoverChooser p={p} itemId={itemId} slotId={slotId} target={target} />,
+    `${target === 'published' ? 'Published programme' : 'Draft programme'} · ${dateText(p.session!.date)} · Revision ${p.session!.version}`,
   );
 }
 function Gaps({
   p,
   coverage,
+  target,
   limit = 5,
 }: {
   p: ViewProps;
   coverage: Coverage | null;
+  target: SessionTarget;
   limit?: number;
 }) {
   if (!coverage) return <div className="panel-body muted">Calculating staffing coverage…</div>;
@@ -195,7 +262,11 @@ function Gaps({
             </p>
             <Badge value={g.status} />
           </div>
-          <Button small onClick={() => openCover(p, g.itemId, g.slotId)}>
+          <Button
+            small
+            disabled={p.busy || !p.session || ['cancelled', 'completed'].includes(p.session.status)}
+            onClick={() => openCover(p, g.itemId, g.slotId, target)}
+          >
             Find cover <ArrowRight size={14} />
           </Button>
         </div>
@@ -216,8 +287,10 @@ function Gaps({
 }
 export function Dashboard(p: ViewProps) {
   const [mode, setMode] = useState<'planned' | 'live'>('planned');
-  const { value: coverage, error } = useCoverage(p, mode);
-  const s = p.session;
+  const { operations, target, pendingDraft } = operationalContext(p);
+  const { value: coverage, error } = useCoverage(operations, mode, target);
+  const s = operations.session;
+  const tasks = p.session?.tasks || [];
   const expected = [
     ...new Set(s?.items.flatMap((i) => i.slots.map((x) => x.staffId).filter(Boolean)) || []),
   ];
@@ -237,13 +310,14 @@ export function Dashboard(p: ViewProps) {
         description="A clear picture of the day. A little less to chase."
         actions={
           <>
-            <SessionSelect {...p} />
+            <SessionSelect {...operations} />
             <Button variant="primary" onClick={() => newSession(p)}>
               <Plus size={16} /> Plan a Sunday
             </Button>
           </>
         }
       />
+      <OperationalProgramme session={s} target={target} pendingDraft={pendingDraft} />
       {!s ? (
         <Empty
           title="Your first Sunday starts here"
@@ -335,7 +409,7 @@ export function Dashboard(p: ViewProps) {
                 {error ? (
                   <div className="notice danger">{error}</div>
                 ) : (
-                  <Gaps p={p} coverage={coverage} />
+                  <Gaps p={operations} coverage={coverage} target={target} />
                 )}
               </Panel>
               <Panel
@@ -353,20 +427,24 @@ export function Dashboard(p: ViewProps) {
             <div className="stack">
               <Panel
                 title="A little preparation"
-                description="The checklist for a smoother Sunday."
+                description={
+                  pendingDraft
+                    ? 'Preparation checklist for the working draft.'
+                    : 'The checklist for a smoother Sunday.'
+                }
               >
                 <div className="panel-body">
                   <div className="progress">
                     <span
                       style={{
-                        width: `${s.tasks.length ? (s.tasks.filter((t) => t.done).length / s.tasks.length) * 100 : 0}%`,
+                        width: `${tasks.length ? (tasks.filter((t) => t.done).length / tasks.length) * 100 : 0}%`,
                       }}
                     />
                   </div>
                   <p className="small muted">
-                    {s.tasks.filter((t) => t.done).length} of {s.tasks.length} tasks complete
+                    {tasks.filter((t) => t.done).length} of {tasks.length} tasks complete
                   </p>
-                  {s.tasks.map((t) => (
+                  {tasks.map((t) => (
                     <label className="check-task" key={t.id}>
                       <input
                         type="checkbox"
@@ -729,7 +807,7 @@ function ActivityForm({ p, item }: { p: ViewProps; item?: ScheduleItem }) {
 }
 export function Schedule(p: ViewProps) {
   const s = p.session;
-  const { value: coverage, error } = useCoverage(p, 'planned');
+  const { value: coverage, error } = useCoverage(p, 'planned', 'working');
   const closed = !!s && ['cancelled', 'completed'].includes(s.status);
   return (
     <>
@@ -800,6 +878,12 @@ export function Schedule(p: ViewProps) {
                 ))}
             </div>
           </div>
+          {!closed && (
+            <Warning>
+              Schedule changes and cover assignments here are saved to the draft. Publish the
+              programme when it is ready. For cover on the published Sunday, use Staff & cover.
+            </Warning>
+          )}
           {s.status === 'cancelled' && (
             <Warning>
               This Sunday is cancelled. Review and publish the cancellation notice in Communications
@@ -858,13 +942,13 @@ export function Schedule(p: ViewProps) {
             <div className="stack">
               {!closed && (
                 <Panel
-                  title="Staffing overview"
+                  title="Draft staffing overview"
                   description={`${coverage?.covered ?? 0} of ${coverage?.required ?? 0} duties covered`}
                 >
                   {error ? (
                     <div className="notice danger">{error}</div>
                   ) : (
-                    <Gaps p={p} coverage={coverage} limit={99} />
+                    <Gaps p={p} coverage={coverage} target="working" limit={99} />
                   )}
                 </Panel>
               )}
@@ -969,9 +1053,17 @@ export function Schedule(p: ViewProps) {
 export function StaffView(p: ViewProps) {
   const [filter, setFilter] = useState('all');
   const [mode, setMode] = useState<'planned' | 'live'>('planned');
-  const { value: coverage, error } = useCoverage(p, mode);
+  const { operations, target, pendingDraft } = operationalContext(p);
+  const { value: coverage, error } = useCoverage(operations, mode, target);
+  const s = operations.session;
+  const closed = !!s && ['cancelled', 'completed'].includes(s.status);
   const staff = p.data.staff.filter(
-    (s) => filter === 'all' || p.session?.responses[s.id]?.availability === filter,
+    (staff) => filter === 'all' || (s?.responses[staff.id]?.availability || 'pending') === filter,
+  );
+  const unlinkedAccounts = (p.data.accounts || []).filter(
+    (account) =>
+      (account.roles.includes('teacher') || account.roles.includes('admin')) &&
+      !p.data.staff.some((staff) => staff.userId === account.id),
   );
   return (
     <>
@@ -980,16 +1072,22 @@ export function StaffView(p: ViewProps) {
         description="Confirmations, arrival and the right cover, in one place."
         actions={
           <>
-            <SessionSelect {...p} />
+            <SessionSelect {...operations} />
+            {!!unlinkedAccounts.length && (
+              <Button onClick={() => p.open('Link an existing staff account', <StaffForm p={p} />)}>
+                Link existing account
+              </Button>
+            )}
             <Button
               variant="primary"
-              onClick={() => p.open('Add staff member', <StaffForm p={p} />)}
+              onClick={() => p.open('Create a teacher account', <StaffAccountForm p={p} />)}
             >
               <Plus size={16} /> Add staff
             </Button>
           </>
         }
       />
+      <OperationalProgramme session={s} target={target} pendingDraft={pendingDraft} />
       <div className="filter-row">
         <div className="tabs">
           {['all', 'pending', 'confirmed', 'unavailable'].map((f) => (
@@ -1017,7 +1115,7 @@ export function StaffView(p: ViewProps) {
             </thead>
             <tbody>
               {staff.map((st) => {
-                const r = p.session?.responses[st.id] || {
+                const r = s?.responses[st.id] || {
                   availability: 'pending',
                   arrival: 'not_arrived',
                 };
@@ -1035,13 +1133,13 @@ export function StaffView(p: ViewProps) {
                     <td>
                       <select
                         aria-label={`${st.name} availability`}
-                        disabled={!p.session || p.busy}
+                        disabled={!s || closed || p.busy}
                         value={r.availability}
                         onChange={(e) =>
                           p.commit(
                             {
                               type: 'response.save',
-                              sessionId: p.session!.id,
+                              sessionId: s!.id,
                               staffId: st.id,
                               response: { ...r, availability: e.target.value as Availability },
                             },
@@ -1061,13 +1159,13 @@ export function StaffView(p: ViewProps) {
                     <td>
                       <select
                         aria-label={`${st.name} arrival`}
-                        disabled={!p.session || p.busy}
+                        disabled={!s || closed || p.busy}
                         value={r.arrival}
                         onChange={(e) =>
                           p.commit(
                             {
                               type: 'response.save',
-                              sessionId: p.session!.id,
+                              sessionId: s!.id,
                               staffId: st.id,
                               response: { ...r, arrival: e.target.value as Arrival },
                             },
@@ -1085,7 +1183,7 @@ export function StaffView(p: ViewProps) {
                       </select>
                     </td>
                     <td>
-                      {p.session?.items.reduce(
+                      {s?.items.reduce(
                         (n, i) => n + i.slots.filter((s) => s.staffId === st.id).length,
                         0,
                       ) || 0}
@@ -1106,7 +1204,7 @@ export function StaffView(p: ViewProps) {
         </div>
         {!staff.length && <Empty title="No staff match this view" />}
       </Panel>
-      {p.session && (
+      {s && (
         <Panel
           title="Resolve cover gaps"
           action={
@@ -1126,7 +1224,7 @@ export function StaffView(p: ViewProps) {
           {error ? (
             <div className="notice danger">{error}</div>
           ) : (
-            <Gaps p={p} coverage={coverage} limit={99} />
+            <Gaps p={operations} coverage={coverage} target={target} limit={99} />
           )}
         </Panel>
       )}
@@ -1134,7 +1232,12 @@ export function StaffView(p: ViewProps) {
   );
 }
 function StaffForm({ p, staff }: { p: ViewProps; staff?: Staff }) {
-  const accounts = p.data.accounts || [];
+  const accounts = (p.data.accounts || []).filter(
+    (account) =>
+      account.id === staff?.userId ||
+      ((account.roles.includes('teacher') || account.roles.includes('admin')) &&
+        !p.data.staff.some((linked) => linked.userId === account.id)),
+  );
   return (
     <Form
       onSave={async (fd) => {
@@ -1166,13 +1269,11 @@ function StaffForm({ p, staff }: { p: ViewProps; staff?: Staff }) {
         <Field label="Linked account">
           <select name="userId" required defaultValue={staff?.userId || ''}>
             <option value="">Choose staff account</option>
-            {accounts
-              .filter((a) => a.roles.includes('teacher') || a.roles.includes('admin'))
-              .map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name} · {a.email}
-                </option>
-              ))}
+            {accounts.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name} · {a.email}
+              </option>
+            ))}
             {staff && !accounts.some((a) => a.id === staff.userId) && (
               <option value={staff.userId}>{staff.name}</option>
             )}
@@ -1201,7 +1302,7 @@ function StaffForm({ p, staff }: { p: ViewProps; staff?: Staff }) {
                 name="approvedRoles"
                 type="checkbox"
                 value={r}
-                defaultChecked={staff?.approvedRoles.includes(r) ?? r === 'teacher'}
+                defaultChecked={staff?.approvedRoles.includes(r) ?? false}
               />
               {display(r)}
             </label>
@@ -1211,8 +1312,8 @@ function StaffForm({ p, staff }: { p: ViewProps; staff?: Staff }) {
       <GroupChecks data={p.data} selected={staff?.approvedGroups} />
       {!accounts.length && !staff && (
         <Warning>
-          Create and link an authorised staff account before adding a profile. Account provisioning
-          is managed by the secure onboarding process.
+          Every eligible account already has a staff profile. Use Add staff to create a teacher
+          account, or manage an existing profile from the staff register.
         </Warning>
       )}
     </Form>

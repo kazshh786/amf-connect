@@ -82,6 +82,7 @@ export interface Session {
   responses: Record<string, StaffResponse>;
   tasks: Task[];
 }
+export type SessionTarget = 'working' | 'published';
 export interface Attendance {
   id: string;
   sessionId: string;
@@ -204,6 +205,7 @@ export interface Bootstrap {
   staff: Staff[];
   students: Student[];
   sessions: Session[];
+  publishedSessions?: Session[];
   attendance: Attendance[];
   leaveRequests: LeaveRequest[];
   invoices: Invoice[];
@@ -252,6 +254,8 @@ export type Command =
       slotId: string;
       staffId: string;
       expectedVersion: number;
+      /** Explicit working targets save a draft; omitted targets retain legacy published behavior. */
+      target?: SessionTarget;
     }
   | { type: 'task.toggle'; sessionId: string; taskId: string; done: boolean }
   | { type: 'student.save'; student: Student }
@@ -354,14 +358,14 @@ export class AmfClient {
   command(command: Command) {
     return this.request<CommandResult>('/v1/commands', command);
   }
-  coverage(sessionId: string, mode: 'planned' | 'live' = 'planned') {
+  coverage(sessionId: string, mode: 'planned' | 'live' = 'planned', target?: SessionTarget) {
     return this.request<Coverage>(
-      `/v1/sessions/${encodeURIComponent(sessionId)}/coverage?mode=${mode}`,
+      `/v1/sessions/${encodeURIComponent(sessionId)}/coverage?mode=${mode}${target ? `&target=${target}` : ''}`,
     );
   }
-  candidates(sessionId: string, itemId: string, slotId: string) {
+  candidates(sessionId: string, itemId: string, slotId: string, target?: SessionTarget) {
     return this.request<{ staff: Staff[] }>(
-      `/v1/sessions/${encodeURIComponent(sessionId)}/cover?itemId=${encodeURIComponent(itemId)}&slotId=${encodeURIComponent(slotId)}`,
+      `/v1/sessions/${encodeURIComponent(sessionId)}/cover?itemId=${encodeURIComponent(itemId)}&slotId=${encodeURIComponent(slotId)}${target ? `&target=${target}` : ''}`,
     );
   }
 }

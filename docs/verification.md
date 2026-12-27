@@ -1,6 +1,6 @@
 # Release verification — 27 December 2026
 
-AMF Connect 0.2.0 was built and exercised locally with synthetic records. Its API and scheduler now also run privately on the VPS against the independent hosted database. The public WordPress site, public DNS, KSOS services and live messaging providers were not changed.
+AMF Connect 0.2.0 was built and exercised locally with synthetic records. Its API and scheduler now also run privately on the VPS against the independent hosted database, and the first administrator's real private sign-in and TOTP MFA enrolment are verified. The public WordPress site, public DNS, KSOS services and live messaging providers were not changed.
 
 ## Automated checks
 
@@ -53,12 +53,16 @@ Local readiness returned HTTP 200, unauthenticated bootstrap returned HTTP 401, 
 
 The explicitly approved update to `amf-connect-staging:4e323c5` is now running in both AMF containers. The previous containers are retained stopped for rollback. Post-update readiness, anonymous-access denial and portal checks passed again; HSTS, the HTTPS upgrade CSP directive and the configured HTTPS origin remain unchanged. The loopback header-changing option is disabled.
 
-The operator created one confirmed Auth identity, which was linked to an active administrator/teacher membership with all-class access and one staff profile. The stored identity/email match and role settings were verified. Staff approvals and clearance remain unset, and zero MFA factors are verified; real first sign-in and MFA enrolment remain pending.
+The operator created one confirmed Auth identity, which was linked to an active administrator/teacher membership with all-class access and one staff profile. The stored identity/email match and role settings were verified. Staff approvals and clearance remain unset.
 
-These checks verify the live database connection and private server operation. They do not establish a private browser route, an HTTPS application gateway or a completed user sign-in. See [provisioning.md](provisioning.md) for the deployment record and remaining access work.
+On 27 December 2026, the operator confirmed workspace access after following the Termius private-forwarding instructions. A fresh provider check recorded sign-in at **12:03:31 UTC**, a TOTP factor with status `verified` updated at **12:04:10 UTC**, and the confirmed identity's active administrator/teacher membership with `allClasses=true`. Scoped API logs showed bootstrap returning HTTP 403 before MFA and two HTTP 200 responses after MFA. Personal email addresses and account identifiers are omitted from this public record.
+
+This verifies the first administrator's real private sign-in and MFA, alongside the database connection and private service operation. It does not establish separate teacher or parent access, native-device access or an HTTPS application gateway. See [provisioning.md](provisioning.md) for the deployment record and remaining access work.
 
 ## Release boundaries
 
-No real end-user Supabase Auth session or administrator MFA flow, AMF sender domain, live email, physical-device push, signed native binary, app-store submission or production backup restore has been exercised. The first administrator membership is created; its real sign-in/MFA and the actual private browser route remain pending. The hosted database connection, runtime role, catalog grants, RLS policies and public Data API exclusion have been verified separately as recorded above. Email/push provider tests still use injected responses; their live integration checks require authorised test accounts and delivery configuration.
+The first administrator's private sign-in and MFA are complete. Separate teacher and parent sign-ins and their deployed role boundaries, an HTTPS application gateway, the AMF sender domain, live email, physical-device push, signed native binaries, app-store submission and a production backup restore remain unverified. The hosted database connection, runtime role, catalog grants, RLS policies and public Data API exclusion have been verified separately as recorded above. Email/push provider tests still use injected responses; their live integration checks require authorised test accounts and delivery configuration.
 
-The current site could not be reliably retrieved, so its original brand assets, media, content and redirects have not been migrated. The new Madrassa homepage is implemented with a provisional visual direction. Fee payments are recorded receipts, not card charges; operational HR does not include payroll; marketing delivery is blocked until consent management is added.
+The operator's actual operating times, contact address and first Sunday timetable have been saved through validated application commands. The programme remains a draft with nine activities and 28 unassigned teaching duties across its class sessions; that is not a requirement for 28 distinct people. Its Quran lesson uses the existing four Arabic groups. Staff, pupil and guardian rosters, teaching approvals, room allocations and supervision requirements still need to be supplied or reviewed. No draft publication or live communication occurred during configuration.
+
+The exact original WordPress document root has been identified, but read access was denied. Its original brand assets, media, content and redirects have not been migrated. The new Madrassa homepage is implemented with a provisional visual direction. Fee payments are recorded receipts, not card charges; operational HR does not include payroll; marketing delivery is blocked until consent management is added.

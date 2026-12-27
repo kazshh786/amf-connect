@@ -6,7 +6,13 @@ import path from 'node:path';
 import { buildApp, validateLoopbackPreview } from '../src/app.js';
 import { registerAccountRoutes } from '../src/accounts.js';
 import { demoState } from '../src/seed.js';
-import type { Bootstrap, Command, Session } from '../../../packages/contracts/src/index.js';
+import type {
+  Bootstrap,
+  Command,
+  Coverage,
+  Session,
+  Staff,
+} from '../../../packages/contracts/src/index.js';
 let app: Awaited<ReturnType<typeof buildApp>>;
 before(async () => {
   app = await buildApp({ demo: true, databasePath: 'memory://' });
@@ -15,6 +21,8 @@ after(async () => {
   await app?.close();
 });
 beforeEach(async () => {
+  // Outbox rows are persisted separately from the replaceable application state.
+  await app.amfStore.query('DELETE FROM amf.outbox');
   await app.amfStore.mutate((state) => {
     const fresh = demoState();
     Object.assign(state, fresh);
@@ -162,6 +170,113 @@ test('confirmation and arrival remain separate, and self attendance cannot alter
   await cmd({ ...own, response: { availability: 'confirmed', arrival: 'checked_in' } }, 'teacher');
   const updated = await get('teacher');
   assert.equal(updated.sessions[0]?.responses.teacher?.arrival, 'checked_in');
+});
+test('teacher and admin can record physical arrival without changing unavailability', async () => {
+  const s = await session();
+  for (const actor of ['teacher-3', 'admin']) {
+    assert.equal(
+      (
+        await cmd(
+          {
+            type: 'response.save',
+            sessionId: s.id,
+            staffId: 'teacher-3',
+            response: { availability: 'unavailable', arrival: 'not_arrived' },
+          },
+          actor,
+        )
+      ).statusCode,
+      200,
+    );
+    const arrival = await cmd(
+      {
+        type: 'response.save',
+        sessionId: s.id,
+        staffId: 'teacher-3',
+        response: { availability: 'unavailable', arrival: 'checked_in' },
+      },
+      actor,
+    );
+    assert.equal(arrival.statusCode, 200, arrival.body);
+    const current = await get();
+    for (const snapshot of [current.sessions[0]!, current.publishedSessions![0]!]) {
+      assert.equal(snapshot.responses['teacher-3']?.arrival, 'checked_in');
+      assert.equal(snapshot.responses['teacher-3']?.availability, 'unavailable');
+    }
+    const live = (
+      await app.inject({
+        url: `/v1/sessions/${s.id}/coverage?mode=live&target=published`,
+        headers: headers(),
+      })
+    ).json<Coverage>();
+    assert.equal(live.positions.find((p) => p.slotId === 'slot-urdu-3')?.status, 'unavailable');
+  }
+});
+test('real-auth teacher check-in uses the published date while admin corrections remain available', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-27T10:00:00Z') });
+  const secured = await buildApp({
+    demo: false,
+    databasePath: 'memory://',
+    requireMfa: true,
+    verifyToken: async (token) =>
+      token === 'trusted-teacher'
+        ? { id: 'auth-teacher', aal: 'aal1' }
+        : token === 'trusted-admin'
+          ? { id: 'auth-admin', aal: 'aal2' }
+          : null,
+  });
+  try {
+    await secured.amfStore.mutate((state) => {
+      Object.assign(state, demoState());
+      state.accounts.find((a) => a.id === 'teacher')!.authSubject = 'auth-teacher';
+      state.accounts.find((a) => a.id === 'admin')!.authSubject = 'auth-admin';
+      state.sessions[0]!.date = '2026-12-27';
+      state.publishedSessions[0] = structuredClone(state.sessions[0]!);
+    });
+    const original = (await secured.amfStore.read()).sessions[0]!;
+    const send = (payload: Command, actor: 'teacher' | 'admin') =>
+      secured.inject({
+        method: 'POST',
+        url: '/v1/commands',
+        headers: { authorization: `Bearer trusted-${actor}` },
+        payload,
+      });
+    assert.equal(
+      (
+        await send(
+          {
+            type: 'session.save',
+            session: { ...original, date: '2027-01-03' },
+            expectedVersion: original.version,
+          },
+          'admin',
+        )
+      ).statusCode,
+      200,
+    );
+    const arrival: Command = {
+      type: 'response.save',
+      sessionId: original.id,
+      staffId: 'teacher',
+      response: { availability: 'confirmed', arrival: 'checked_in' },
+    };
+    const checkedIn = await send(arrival, 'teacher');
+    assert.equal(checkedIn.statusCode, 200, checkedIn.body);
+    const current = await secured.amfStore.read();
+    assert.equal(current.publishedSessions[0]?.date, '2026-12-27');
+    assert.equal(current.sessions[0]?.date, '2027-01-03');
+    assert.equal(current.publishedSessions[0]?.responses.teacher?.arrival, 'checked_in');
+    await secured.amfStore.mutate((state) => {
+      state.sessions[0]!.date = '2026-12-27';
+      state.publishedSessions[0]!.date = '2027-01-03';
+      for (const s of [state.sessions[0]!, state.publishedSessions[0]!])
+        s.responses.teacher!.arrival = 'not_arrived';
+    });
+    assert.equal((await send(arrival, 'teacher')).statusCode, 422);
+    assert.equal((await send(arrival, 'admin')).statusCode, 200);
+  } finally {
+    await secured.close();
+  }
 });
 test('parent can report an absence for own child, never mark presence or another child', async () => {
   const s = await session();
@@ -348,6 +463,296 @@ test('cover selection enforces eligibility, conflicts and expiration', async () 
     coverage.positions.find((p: { slotId: string }) => p.slotId === 'slot-urdu-3').status,
     'pending',
   );
+  const current = await get();
+  assert.equal(current.sessions[0]?.status, 'published');
+  assert.deepEqual(current.publishedSessions?.[0], current.sessions[0]);
+  assert.equal(
+    (await app.amfStore.read()).outbox.find((o) => o.subject === 'Cover assignment')?.recipientId,
+    'cover-2',
+  );
+});
+test('coverage and cover candidates select the requested programme without exposing drafts', async () => {
+  const s = await session(),
+    draft = structuredClone(s);
+  draft.title = 'Unpublished programme';
+  draft.items.push({
+    id: 'draft-duty',
+    title: 'Unpublished staff duty',
+    kind: 'Staff',
+    start: '10:00',
+    end: '10:40',
+    location: 'Staff room',
+    visibility: 'staff',
+    groupIds: [],
+    instructions: '',
+    slots: [{ id: 'draft-slot', role: 'teacher', staffId: 'cover-1' }],
+  });
+  const saved = await cmd({ type: 'session.save', session: draft, expectedVersion: s.version });
+  assert.equal(saved.statusCode, 200, saved.body);
+  const admin = await get();
+  assert.equal(admin.sessions[0]?.title, draft.title);
+  assert.equal(admin.publishedSessions?.[0]?.title, s.title);
+  for (const target of ['working', 'published'] as const) {
+    const response = await app.inject({
+      url: `/v1/sessions/${s.id}/coverage?mode=live&target=${target}`,
+      headers: headers(),
+    });
+    assert.equal(response.statusCode, 200);
+    assert.equal(
+      response.json<Coverage>().positions.some((p) => p.slotId === 'draft-slot'),
+      target === 'working',
+    );
+    const candidates = await app.inject({
+      url: `/v1/sessions/${s.id}/cover?itemId=item-urdu&slotId=slot-urdu-3&target=${target}`,
+      headers: headers(),
+    });
+    assert.equal(candidates.statusCode, 200);
+    assert.equal(
+      candidates.json<{ staff: Staff[] }>().staff.some((p) => p.id === 'cover-1'),
+      target === 'published',
+    );
+  }
+  const defaultCoverage = await app.inject({
+    url: `/v1/sessions/${s.id}/coverage`,
+    headers: headers(),
+  });
+  assert.ok(defaultCoverage.json<Coverage>().positions.some((p) => p.slotId === 'draft-slot'));
+  for (const actor of ['teacher', 'parent']) {
+    const scoped = await get(actor);
+    assert.equal(scoped.publishedSessions, undefined);
+    assert.equal(scoped.sessions[0]?.title, s.title);
+    assert.ok(!scoped.sessions[0]?.items.some((i) => i.id === 'draft-duty'));
+    for (const endpoint of [
+      'coverage?target=working',
+      'cover?itemId=item-urdu&slotId=slot-urdu-3&target=published',
+    ])
+      assert.equal(
+        (await app.inject({ url: `/v1/sessions/${s.id}/${endpoint}`, headers: headers(actor) }))
+          .statusCode,
+        403,
+      );
+  }
+  for (const target of ['', '&target=published']) {
+    const scoped = await app.inject({
+      url: `/v1/sessions/${s.id}/coverage?mode=live${target}`,
+      headers: headers('teacher'),
+    });
+    assert.equal(scoped.statusCode, 200);
+    assert.ok(!scoped.json<Coverage>().positions.some((p) => p.slotId === 'draft-slot'));
+  }
+  for (const endpoint of [
+    'coverage?target=invalid',
+    'cover?itemId=item-urdu&slotId=slot-urdu-3&target=invalid',
+  ])
+    assert.equal(
+      (await app.inject({ url: `/v1/sessions/${s.id}/${endpoint}`, headers: headers() }))
+        .statusCode,
+      422,
+    );
+  const command: Command = {
+    type: 'cover.assign',
+    sessionId: s.id,
+    itemId: 'item-urdu',
+    slotId: 'slot-urdu-3',
+    staffId: 'cover-1',
+    expectedVersion: admin.sessions[0]!.version,
+    target: 'working',
+  };
+  assert.equal((await cmd(command)).statusCode, 422);
+  const liveCover = await cmd({ ...command, target: 'published', expectedVersion: s.version });
+  assert.equal(liveCover.statusCode, 200, liveCover.body);
+});
+test('published cover reaches teachers immediately while preserving draft edits and rejecting stale saves', async () => {
+  const published = await session(),
+    draft = structuredClone(published);
+  draft.title = 'Private revision';
+  draft.items.find((i) => i.id === 'item-urdu')!.instructions = 'Unpublished instructions';
+  draft.tasks.push({ id: 'draft-task', title: 'Unpublished task', done: false, critical: false });
+  assert.equal(
+    (await cmd({ type: 'session.save', session: draft, expectedVersion: published.version }))
+      .statusCode,
+    200,
+  );
+  const working = await session();
+  const assign: Command = {
+    type: 'cover.assign',
+    sessionId: published.id,
+    itemId: 'item-urdu',
+    slotId: 'slot-urdu-3',
+    staffId: 'cover-1',
+    expectedVersion: published.version,
+    target: 'published',
+  };
+  assert.equal((await cmd(assign, 'teacher')).statusCode, 403);
+  const result = await cmd(assign);
+  assert.equal(result.statusCode, 200, result.body);
+  const current = await get(),
+    live = current.publishedSessions![0]!,
+    nextDraft = current.sessions[0]!;
+  assert.equal(live.version, nextDraft.version);
+  assert.ok(live.version > Math.max(published.version, working.version));
+  assert.equal(live.status, 'published');
+  assert.equal(nextDraft.status, 'draft');
+  const assigned = (s: Session) =>
+    s.items.find((i) => i.id === 'item-urdu')!.slots.find((slot) => slot.id === 'slot-urdu-3')!;
+  assert.equal(assigned(live).staffId, 'cover-1');
+  assert.equal(assigned(nextDraft).staffId, 'cover-1');
+  const expectedLive = structuredClone(published),
+    expectedDraft = structuredClone(working);
+  assigned(expectedLive).staffId = 'cover-1';
+  assigned(expectedDraft).staffId = 'cover-1';
+  expectedLive.version = expectedDraft.version = live.version;
+  assert.deepEqual(live, expectedLive);
+  assert.deepEqual(nextDraft, expectedDraft);
+  const teacher = await get('cover-1');
+  assert.equal(assigned(teacher.sessions[0]!).staffId, 'cover-1');
+  assert.equal(teacher.sessions[0]?.title, published.title);
+  assert.equal((await get('parent')).sessions[0]?.title, published.title);
+  assert.equal(
+    (await cmd({ type: 'session.save', session: working, expectedVersion: working.version }))
+      .statusCode,
+    409,
+  );
+  assert.equal((await cmd(assign)).statusCode, 409);
+  const outbox = (await app.amfStore.read()).outbox.filter((o) => o.subject === 'Cover assignment');
+  assert.equal(outbox.length, 1);
+  assert.equal(outbox[0]?.recipientId, 'cover-1');
+});
+for (const change of ['time', 'role', 'group', 'assignment', 'date', 'removed duty'] as const)
+  test(`published cover preserves an intentional draft ${change} change`, async () => {
+    const published = await session(),
+      draft = structuredClone(published),
+      item = draft.items.find((i) => i.id === 'item-urdu')!,
+      slot = item.slots.find((slot) => slot.id === 'slot-urdu-3')!;
+    if (change === 'time') item.start = '10:05';
+    if (change === 'role') slot.role = 'assistant';
+    if (change === 'group') slot.groupId = 'urdu/4';
+    if (change === 'assignment') slot.staffId = 'cover-2';
+    if (change === 'date') {
+      const next = new Date(draft.date + 'T12:00:00Z');
+      next.setUTCDate(next.getUTCDate() + 7);
+      draft.date = next.toISOString().slice(0, 10);
+    }
+    if (change === 'removed duty') draft.items = draft.items.filter((i) => i.id !== item.id);
+    const saved = await cmd({
+      type: 'session.save',
+      session: draft,
+      expectedVersion: published.version,
+    });
+    assert.equal(saved.statusCode, 200, saved.body);
+    const before = await session();
+    const assigned = await cmd({
+      type: 'cover.assign',
+      sessionId: published.id,
+      itemId: 'item-urdu',
+      slotId: 'slot-urdu-3',
+      staffId: 'cover-1',
+      expectedVersion: published.version,
+      target: 'published',
+    });
+    assert.equal(assigned.statusCode, 200, assigned.body);
+    const current = await get();
+    assert.ok(current.sessions[0]!.version > before.version);
+    assert.deepEqual(current.sessions[0], { ...before, version: current.sessions[0]!.version });
+    assert.equal(
+      current
+        .publishedSessions![0]!.items.find((i) => i.id === 'item-urdu')!
+        .slots.find((s) => s.id === 'slot-urdu-3')!.staffId,
+      'cover-1',
+    );
+  });
+test('explicit working cover creates a private draft from a published programme', async () => {
+  const published = await session();
+  const result = await cmd({
+    type: 'cover.assign',
+    sessionId: published.id,
+    itemId: 'item-urdu',
+    slotId: 'slot-urdu-3',
+    staffId: 'cover-1',
+    expectedVersion: published.version,
+    target: 'working',
+  });
+  assert.equal(result.statusCode, 200, result.body);
+  const current = await get(),
+    draft = current.sessions[0]!;
+  assert.equal(draft.status, 'draft');
+  assert.ok(draft.version > published.version);
+  assert.equal(
+    draft.items.find((i) => i.id === 'item-urdu')!.slots.find((s) => s.id === 'slot-urdu-3')!
+      .staffId,
+    'cover-1',
+  );
+  assert.deepEqual(current.publishedSessions?.[0], published);
+  assert.equal(
+    (await app.amfStore.read()).outbox.filter((o) => o.subject === 'Cover assignment').length,
+    0,
+  );
+});
+test('working cover stays private while a draft exists and does not queue a cover message', async () => {
+  const published = await session();
+  assert.equal(
+    (
+      await cmd({
+        type: 'session.save',
+        session: { ...published, title: 'Unpublished revision' },
+        expectedVersion: published.version,
+      })
+    ).statusCode,
+    200,
+  );
+  for (const target of [undefined, 'working'] as const) {
+    const working = await session();
+    const result = await cmd({
+      type: 'cover.assign',
+      sessionId: published.id,
+      itemId: 'item-urdu',
+      slotId: 'slot-urdu-3',
+      staffId: target ? 'cover-2' : 'cover-1',
+      expectedVersion: working.version,
+      ...(target ? { target } : {}),
+    });
+    assert.equal(result.statusCode, 200, result.body);
+    const current = await get();
+    assert.equal(current.sessions[0]?.status, 'draft');
+    assert.deepEqual(current.publishedSessions?.[0], published);
+  }
+  assert.equal(
+    (await app.amfStore.read()).outbox.filter((o) => o.subject === 'Cover assignment').length,
+    0,
+  );
+});
+test('published programme operations never fall back to an unpublished working session', async () => {
+  const s = await session();
+  await app.amfStore.mutate((state) => {
+    state.sessions[0]!.status = 'draft';
+    state.publishedSessions = [];
+  });
+  for (const endpoint of [
+    'coverage?mode=live&target=published',
+    'cover?itemId=item-urdu&slotId=slot-urdu-3&target=published',
+  ])
+    assert.equal(
+      (await app.inject({ url: `/v1/sessions/${s.id}/${endpoint}`, headers: headers() }))
+        .statusCode,
+      404,
+    );
+  assert.equal(
+    (
+      await cmd({
+        type: 'cover.assign',
+        sessionId: s.id,
+        itemId: 'item-urdu',
+        slotId: 'slot-urdu-3',
+        staffId: 'cover-1',
+        expectedVersion: s.version,
+        target: 'published',
+      })
+    ).statusCode,
+    404,
+  );
+  assert.equal((await session()).version, s.version);
+  assert.equal((await get('teacher')).sessions.length, 0);
+  assert.equal((await get('parent')).sessions.length, 0);
 });
 test('approved leave updates Sunday availability and creates operational gaps', async () => {
   const s = await session();
