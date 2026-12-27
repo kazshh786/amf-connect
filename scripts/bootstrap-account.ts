@@ -1,5 +1,5 @@
-import { randomUUID } from 'node:crypto';
 import { Store } from '../apps/api/src/store.js';
+import { addBootstrapAccount } from '../apps/api/src/account-provisioning.js';
 import type { Role } from '../packages/contracts/src/index.js';
 const args = process.argv.slice(2),
   val = (name: string) => {
@@ -24,37 +24,15 @@ if (!/^[0-9a-f-]{36}$/i.test(authSubject) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(
 if (!process.env.DATABASE_URL) throw new Error('Set the independent AMF DATABASE_URL.');
 const store = await new Store({ databaseUrl: process.env.DATABASE_URL, migrate: false }).init();
 try {
-  const id = await store.mutate((state) => {
-    if (
-      state.accounts.some(
-        (a) => a.authSubject === authSubject || a.email.toLowerCase() === email.toLowerCase(),
-      )
-    )
-      throw new Error(
-        'An account already exists for this identity; review its access before changing it.',
-      );
-    const id = randomUUID();
-    state.accounts.push({
-      id,
+  const id = await store.mutate((state) =>
+    addBootstrapAccount(state, {
       authSubject,
       name,
-      email: email.toLowerCase(),
+      email,
       roles,
-      allClasses: roles.includes('admin') && args.includes('--all-classes'),
-      active: true,
-      groupIds: [],
-      childIds: [],
-      marketingOptIn: false,
-    });
-    state.audit.push({
-      id: randomUUID(),
-      actorId: 'operator-cli',
-      action: 'account.bootstrap',
-      entityId: id,
-      createdAt: new Date().toISOString(),
-    });
-    return id;
-  });
+      allClasses: args.includes('--all-classes'),
+    }),
+  );
   console.log(JSON.stringify({ created: true, accountId: id }));
 } finally {
   await store.close();

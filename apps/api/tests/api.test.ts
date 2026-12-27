@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { buildApp } from '../src/app.js';
+import { buildApp, validateLoopbackPreview } from '../src/app.js';
+import { registerAccountRoutes } from '../src/accounts.js';
 import { demoState } from '../src/seed.js';
 import type { Bootstrap, Command, Session } from '../../../packages/contracts/src/index.js';
 let app: Awaited<ReturnType<typeof buildApp>>;
@@ -27,7 +28,10 @@ const cmd = (payload: Command, id = 'admin') =>
 const session = async () => (await get()).sessions[0]!;
 
 test('authentication is required and demo accounts are explicitly configured', async () => {
-  assert.equal((await app.inject({ url: '/v1/bootstrap' })).statusCode, 401);
+  const anonymous = await app.inject({ url: '/v1/bootstrap' });
+  assert.equal(anonymous.statusCode, 401);
+  assert.match(String(anonymous.headers['content-security-policy']), /upgrade-insecure-requests/);
+  assert.match(String(anonymous.headers['strict-transport-security']), /max-age=/);
   assert.equal(
     (await app.inject({ url: '/v1/bootstrap', headers: headers('unknown') })).statusCode,
     403,
@@ -36,6 +40,53 @@ test('authentication is required and demo accounts are explicitly configured', a
   assert.equal(config.demo, true);
   assert.equal(config.demoAccounts.length, 4);
   assert.equal(config.demoAccounts[0].email, undefined);
+});
+test('loopback HTTP preview is opt-in and rejects public or non-origin addresses', async () => {
+  assert.equal(validateLoopbackPreview(undefined, 'http://127.0.0.1:15100'), false);
+  for (const origin of [
+    'http://127.0.0.1:15100',
+    'http://localhost:15100',
+    'http://[::1]:15100',
+    'http://127.0.0.1:15100/',
+  ])
+    assert.equal(validateLoopbackPreview(true, origin), true);
+  for (const origin of [
+    undefined,
+    '',
+    'not a URL',
+    'https://127.0.0.1:15100',
+    'http://connect.example.invalid',
+    'http://localhost.example.invalid',
+    'http://127.0.0.2:15100',
+    'http://127.1:15100',
+    'http://user:password@localhost:15100',
+    'http://localhost:15100/app',
+    'http://localhost:15100/app/..',
+    'http://localhost:15100?preview=1',
+    'http://localhost:15100#preview',
+    'http://localhost:15100?',
+    'http://localhost:15100#',
+  ])
+    await assert.rejects(
+      () => buildApp({ demo: true, loopbackPreview: true, origin }),
+      /AMF_LOOPBACK_PREVIEW requires/,
+    );
+  await assert.rejects(
+    () =>
+      registerAccountRoutes(app, app.amfStore, async () => {}, {
+        production: true,
+        demo: false,
+        origin: 'http://127.0.0.1:15100',
+        allowAccountInvites: true,
+        identityAdmin: {
+          getUser: async () => null,
+          invite: async () => {
+            throw new Error('No provider request is permitted during this test.');
+          },
+        },
+      }),
+    /Account invitations require an HTTPS application origin/,
+  );
 });
 test('production refuses demo authentication', async () => {
   await assert.rejects(() => buildApp({ production: true, demo: true }), /Demo authentication/);
@@ -514,11 +565,13 @@ test('local PostgreSQL persistence survives process reopening', async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
-test('verified production identity mapping ignores client roles and enforces administrator MFA', async () => {
+test('verified identity mapping and administrator MFA remain enforced in loopback preview', async () => {
   const secured = await buildApp({
     demo: false,
     databasePath: 'memory://',
     requireMfa: true,
+    loopbackPreview: true,
+    origin: 'http://127.0.0.1:15100',
     verifyToken: async (token) =>
       token === 'trusted-admin'
         ? { id: 'auth-admin', aal: 'aal2' }
@@ -529,6 +582,18 @@ test('verified production identity mapping ignores client roles and enforces adm
             : null,
   });
   try {
+    const anonymous = await secured.inject({ url: '/v1/bootstrap' });
+    assert.equal(anonymous.statusCode, 401);
+    const csp = String(anonymous.headers['content-security-policy']);
+    assert.doesNotMatch(csp, /upgrade-insecure-requests/);
+    assert.equal(anonymous.headers['strict-transport-security'], undefined);
+    for (const directive of [
+      "default-src 'self'",
+      "script-src 'self'",
+      "object-src 'none'",
+      "frame-ancestors 'none'",
+    ])
+      assert.ok(csp.includes(directive));
     await secured.amfStore.mutate((state) => {
       Object.assign(state, demoState());
       state.accounts.find((a) => a.id === 'admin')!.authSubject = 'auth-admin';

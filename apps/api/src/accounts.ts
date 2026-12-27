@@ -6,6 +6,7 @@ import type { AccountAdmin } from '../../../packages/contracts/src/index.js';
 import { isAdmin } from './access.js';
 import { DomainError, ensure, now, type Account, type State } from './types.js';
 import type { Store } from './store.js';
+import { ensureTeacherStaffProfile } from './account-provisioning.js';
 
 export interface ProviderIdentity {
   id: string;
@@ -305,17 +306,7 @@ export async function registerAccountRoutes(
         if (!next.active || !next.roles.some((r) => r === 'teacher' || r === 'admin'))
           p.active = false;
       }
-      if (next.active && next.roles.includes('teacher') && !profiles.length)
-        state.staff.push({
-          id: randomUUID(),
-          userId: next.id,
-          name: next.name,
-          email: next.email,
-          active: true,
-          approvedRoles: [],
-          approvedGroups: [],
-          safeguardingCleared: false,
-        });
+      ensureTeacherStaffProfile(state, next);
       if (!next.active) {
         state.devices = state.devices.filter((d) => d.accountId !== next.id);
         for (const row of state.outbox.filter(

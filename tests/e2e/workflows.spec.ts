@@ -355,3 +355,68 @@ test('phone parent flow fits the viewport and navigation works', async ({ page }
     await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
   ).toBeTruthy();
 });
+
+test('an identity without AMF membership can sign out and return to sign-in', async ({
+  page,
+  baseURL,
+}) => {
+  const authOrigin = new URL(baseURL!).origin;
+  const user = {
+    id: '91919191-9191-4191-8191-919191919191',
+    email: 'unlinked@example.invalid',
+    aud: 'authenticated',
+    role: 'authenticated',
+    app_metadata: { provider: 'email', providers: ['email'] },
+    user_metadata: {},
+    created_at: '2026-01-01T00:00:00Z',
+  };
+  const expiresAt = Math.floor(Date.now() / 1000) + 3600;
+  const token = [
+    { alg: 'HS256', typ: 'JWT' },
+    { sub: user.id, exp: expiresAt, aal: 'aal1' },
+  ]
+    .map((value) => Buffer.from(JSON.stringify(value)).toString('base64url'))
+    .concat(Buffer.from('synthetic-browser-test-signature').toString('base64url'))
+    .join('.');
+  let signedOut = 0;
+  await page.route('**/v1/config', (route) =>
+    route.fulfill({
+      json: {
+        demo: false,
+        demoAccounts: [],
+        supabaseUrl: authOrigin,
+        supabasePublishableKey: 'sb_publishable_synthetic_browser_test',
+      },
+    }),
+  );
+  await page.route('**/auth/v1/token?grant_type=password', (route) =>
+    route.fulfill({
+      json: {
+        access_token: token,
+        refresh_token: 'synthetic-browser-test-refresh-token',
+        expires_in: 3600,
+        expires_at: expiresAt,
+        token_type: 'bearer',
+        user,
+      },
+    }),
+  );
+  await page.route('**/v1/bootstrap', (route) =>
+    route.fulfill({ status: 403, json: { error: 'An active AMF membership is required.' } }),
+  );
+  await page.route('**/auth/v1/logout?scope=local', (route) => {
+    signedOut += 1;
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto('/app');
+  await page.getByLabel('Email address', { exact: true }).fill(user.email);
+  await page.getByLabel('Password', { exact: true }).fill('Synthetic test password only');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('alert')).toHaveText('An active AMF membership is required.');
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+  expect(signedOut).toBe(1);
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
