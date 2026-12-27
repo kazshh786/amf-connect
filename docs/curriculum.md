@@ -21,7 +21,7 @@ plans without attaching an Islamic Studies catalogue topic.
 ## Plan the year
 
 1. Select the class and academic year.
-2. Open **Build year plan** on the web or **Build the year’s plan** in the native app.
+2. Open **Plan the year** on the web or **Build the year’s plan** in the native app.
 3. Select the required topics. Check the appropriate variant where a topic has
    separate boys/girls entries. Existing planned topics remain visible so that
    revision can be intentional.

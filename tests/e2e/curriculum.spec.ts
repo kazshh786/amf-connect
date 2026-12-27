@@ -104,14 +104,35 @@ test('teacher previews an annual plan with two periods and holiday exclusions wi
     (plan) => !before.lessonPlans.some((existing) => existing.id === plan.id),
   );
   expect(added).toHaveLength(4);
+  // The database may return rows in ID order. Verify each selected topic's
+  // exact schedule rather than treating storage order as teaching order.
   expect(
-    added.map((plan) => [plan.groupId, plan.academicYear, plan.plannedDate, plan.period]),
-  ).toEqual([
-    [A1, year, start, 1],
-    [A1, year, start, 2],
-    [A1, year, plusDays(start, 14), 1],
-    [A1, year, plusDays(start, 14), 2],
-  ]);
+    Object.fromEntries(
+      added.map((plan) => [
+        plan.curriculumLessonId,
+        {
+          groupId: plan.groupId,
+          academicYear: plan.academicYear,
+          plannedDate: plan.plannedDate,
+          period: plan.period,
+        },
+      ]),
+    ),
+  ).toEqual(
+    Object.fromEntries(
+      lessonsForGroup(A1)
+        .slice(0, 4)
+        .map((topic, index) => [
+          topic.id,
+          {
+            groupId: A1,
+            academicYear: year,
+            plannedDate: index < 2 ? start : plusDays(start, 14),
+            period: (index % 2) + 1,
+          },
+        ]),
+    ),
+  );
   expect(after.sessions).toEqual(before.sessions);
   expect(after.publishedSessions).toEqual(before.publishedSessions);
   expect(errors).toEqual([]);
@@ -282,6 +303,23 @@ test('catalogue links and planning controls remain usable on desktop and a narro
   await expect(
     page.getByRole('heading', { name: 'Curriculum & lesson plans', exact: true }),
   ).toBeVisible();
+  const classLabel = await page
+    .getByRole('combobox', { name: 'Planning class', exact: true })
+    .evaluate((node) => {
+      const select = node as HTMLSelectElement;
+      const style = getComputedStyle(select);
+      const context = document.createElement('canvas').getContext('2d')!;
+      context.font = style.font;
+      const label = select.selectedOptions[0]!.label;
+      return {
+        label,
+        textWidth: context.measureText(label).width,
+        availableWidth:
+          select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+      };
+    });
+  expect(classLabel.label).toContain('A1');
+  expect(classLabel.textWidth).toBeLessThanOrEqual(classLabel.availableWidth);
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
   ).toBeTruthy();
