@@ -459,6 +459,17 @@ function AuthenticatedApp({ config }: { config: AppConfig }) {
         <h1>We couldn’t open your workspace</h1>
         <p role="alert">{error}</p>
         <Button onClick={() => refresh().catch((e) => setError(e.message))}>Try again</Button>
+        {!config.demo && supabase && (
+          <Button
+            variant="ghost"
+            onClick={async () => {
+              const { error } = await supabase.auth.signOut({ scope: 'local' });
+              if (error) setError('We couldn’t sign you out. Please try again.');
+            }}
+          >
+            Sign out
+          </Button>
+        )}
         {config.demo && (
           <select
             aria-label="Demo account"

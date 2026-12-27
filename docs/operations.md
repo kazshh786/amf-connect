@@ -30,6 +30,8 @@ pnpm db:bootstrap --auth-subject VERIFIED_SUPABASE_USER_UUID --name 'Administrat
 
 Use the actual verified account UUID and matching email. The CLI is an infrastructure bootstrap tool, not a public signup route. Sign in through the web portal and complete authenticator enrolment. Production administrators require a verified MFA session by default.
 
+When the bootstrap roles include `teacher`, the account and its linked staff profile are created together. That profile starts with no approved responsibilities, groups or safeguarding clearance. Review those details before assigning teaching or cover duties.
+
 Use the Accounts section to prepare parent/teacher memberships, set appropriate roles and teaching groups, and activate/deactivate access. A membership can be prepared before linking an authentication identity. Deactivated accounts cannot use existing access tokens to call AMF and their device registrations are removed. Staff profile “active” and account “active” are separate concepts: disabling a staff profile removes teaching eligibility; account deactivation removes application access.
 
 When invitation delivery is configured, `ALLOW_ACCOUNT_INVITES=true` enables the explicit invitation action. Keep it false during preparation. Invites are sent by the AMF Supabase Auth project, whose SMTP settings should use the verified AMF mail configuration. Set the Supabase Site URL to `https://connect.almahdifoundation.org.uk/app`. The exact allowed redirects are `https://connect.almahdifoundation.org.uk/app?invite=1` and `https://connect.almahdifoundation.org.uk/app?reset=1`. Keep public self-registration disabled unless a separately reviewed admissions workflow is added.
@@ -52,6 +54,20 @@ The production API serves `apps/web/dist`, so one service can host the portal, p
 For private staging on a shared VPS, use an independent directory, environment file and Compose project name, such as `docker compose -p amf-staging -f deploy/compose.yml up -d --build`. Check the chosen host port is free; keep the container port at `5100` if changing the host mapping. Retain the loopback-only binding until a tunnel or restricted private proxy is configured. The supplied Nginx example has no staging access gate and uses the intended public hostname; do not install it unchanged for a private preview. Use a separate origin or private port, preserve bearer authentication through any access gate, and leave WordPress and public DNS unchanged during this stage.
 
 Set `APP_ORIGIN` to the exact HTTPS origin. Configure trusted-proxy handling for the actual topology; do not blindly trust user-supplied forwarding headers. Keep the application's direct TCP port private. `/health` checks liveness; `/health/ready` queries the database and is the Docker image's health check. A successful readiness response does not replace verifying the actual runtime role and authenticated account access. Do not put private responses behind shared caching. API responses use `Cache-Control: no-store` and the web uses a restrictive content security policy.
+
+### Private review through an SSH local forward
+
+For an operator reviewing the service from their own computer, keep the VPS listener published only at `127.0.0.1:5100`. Set the dedicated staging environment to `APP_ORIGIN=http://127.0.0.1:15100` and `AMF_LOOPBACK_PREVIEW=true`, then recreate the staging API with that configuration. Retain production mode, real authentication, administrator MFA, and disabled live delivery/invitations. Open the forward using an existing authorised SSH account:
+
+```sh
+ssh -N -L 127.0.0.1:15100:127.0.0.1:5100 YOUR_SSH_ACCOUNT@YOUR_VPS_HOST
+```
+
+Keep that terminal open and visit `http://127.0.0.1:15100/app` on the same computer. The SSH connection carries traffic between the two loopback listeners. This changes no public DNS and requires no public reverse proxy. The setting does not bind or firewall the server by itself; retain the loopback-only Docker port publication.
+
+The preview flag defaults to false. When explicitly enabled, the application accepts only a canonical `http` origin using the exact host `localhost`, `127.0.0.1` or `[::1]`, with an optional port and trailing slash. Credentials, other paths, query strings, fragments, alternative IP notation and public hosts are rejected at startup. Only the HTTPS upgrade CSP directive and HSTS header are disabled for this configuration; other security headers, account authorization and MFA remain active. Production invitation delivery still requires an HTTPS origin. Password sign-in needs no redirect callback; do not send password-recovery or invitation emails through this temporary preview.
+
+For a normal HTTPS release, remove `AMF_LOOPBACK_PREVIEW` or set it to `false`, set the actual HTTPS `APP_ORIGIN`, and recreate the API. The HTTPS headers return to their defaults.
 
 Serve the existing WordPress site separately during the transition. This release's CMS is plain text. Existing media, historical pages, donation flows and redirects need a separate content inventory before the root domain is switched.
 

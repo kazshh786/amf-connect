@@ -29,6 +29,7 @@ const app = await buildApp({
   staticDirectory: path.resolve('apps/web/dist'),
   logger: true,
   requireMfa: production ? process.env.REQUIRE_ADMIN_MFA !== 'false' : false,
+  loopbackPreview: process.env.AMF_LOOPBACK_PREVIEW === 'true',
   trustedProxies,
 });
 await app.listen({ host, port });

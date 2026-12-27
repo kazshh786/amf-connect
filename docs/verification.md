@@ -1,6 +1,6 @@
 # Release verification — 27 December 2026
 
-AMF Connect 0.2.0 was built and exercised locally with synthetic records. The public WordPress site, KSOS services and live messaging providers were not changed.
+AMF Connect 0.2.0 was built and exercised locally with synthetic records. Its API and scheduler now also run privately on the VPS against the independent hosted database. The public WordPress site, public DNS, KSOS services and live messaging providers were not changed.
 
 ## Automated checks
 
@@ -20,6 +20,8 @@ Both native iOS and Android Metro/Hermes exports were completed, approximately 2
 
 The initial integrated release passed both GitHub Actions jobs, including 72 backend/domain/delivery checks, ten browser checks and eight native checks: [verified initial build](https://github.com/kazshh786/amf-connect/actions/runs/52089171459). After the hosted-database and email-isolation changes, the expanded **77-check backend/domain/delivery suite**, strict TypeScript and production web build passed locally. Continuous integration for those changes is available in [PR #2 checks](https://github.com/kazshh786/amf-connect/pull/2/checks). Subsequent changes to credentials or infrastructure require their own staging checks.
 
+The deployment-helper release passed all three jobs in [GitHub Actions run 52098895064](https://github.com/kazshh786/amf-connect/actions/runs/52098895064): web/API, native, and the production-container integration job. The application checks comprise 77 backend/domain/delivery checks, ten browser checks and eight native checks, for 95 in total. The container integration job additionally builds the actual Docker image and exercises it against PostgreSQL 17 using a restricted runtime role.
+
 The account-test fixture now retains at most two real PGlite engines and restores all persisted SQL tables before reuse. Every setup still creates a fresh Fastify application. This avoids repeated WASM initialization that caused a Node 24 test-runtime crash while preserving all eleven original account test bodies and assertions.
 
 ## Implementation defects corrected during review
@@ -38,10 +40,18 @@ The account-test fixture now retains at most two real PGlite engines and restore
 - Production migrations revoke provider creation defaults after every table has been created, including notification tables, then grant only the application server group.
 - Email webhooks verify the exact configured AMF sender before persistence and retain only the event type and provider email identifier. Unrelated sender metadata is discarded; valid early events still reconcile.
 
+## Private staging checks
+
+The initial image `amf-connect-staging:2083e61` was built on the actual VPS and started as separate API and scheduler containers. At that first service start, the host checkout was at `276876c`; its later helper and documentation changes did not change the application in that image. The API publishes only host `127.0.0.1:5100`. Both containers run as a non-root user with read-only filesystems, dropped capabilities and resource limits. Existing unrelated containers remained running, with their existing health checks still healthy.
+
+The actual `amf_staging_runtime` database login was verified from the VPS. It inherits the application group's data access but has no application-object ownership, superuser, RLS bypass, database/role creation or replication privileges. The connection verifies the provider certificate and hostname using the official CA. A read/write transaction exercised insert, update and delete, then rolled back; the metadata revision was unchanged and the temporary probe entity was absent afterwards.
+
+Local readiness returned HTTP 200, unauthenticated bootstrap returned HTTP 401, and the portal document returned HTTP 200. The API runs in production mode with demo disabled, zero demo accounts and administrator MFA required. The scheduler is running; its observed cycle queued and processed zero messages, and external delivery remains disabled. Invitations also remain disabled. The hosted post-start check found zero Auth users, zero AMF accounts, zero staff profiles, an empty outbox and 22 reference entities.
+
+These checks verify the live database connection and private server operation. They do not establish a private browser route, an HTTPS application gateway or a completed user sign-in. See [provisioning.md](provisioning.md) for the deployment record and remaining access work.
+
 ## Release boundaries
 
-No real Supabase login session, hosted PostgreSQL runtime role, AMF sender domain, live email, physical-device push, signed native binary, app-store submission or production backup restore was exercised. Provider-facing tests use injected responses and local database state. Those integration checks require the Foundation's actual independent environment and authorised test accounts.
-
-The independent hosted database has since been provisioned and its catalog grants, RLS policies and public Data API exclusion verified. The actual runtime connection remains pending. See [provisioning.md](provisioning.md) for the precise completed checks and remaining access requirements.
+No real end-user Supabase Auth session or administrator MFA flow, AMF sender domain, live email, physical-device push, signed native binary, app-store submission or production backup restore has been exercised. The first administrator and actual private browser route remain pending. The hosted database connection, runtime role, catalog grants, RLS policies and public Data API exclusion have been verified separately as recorded above. Email/push provider tests still use injected responses; their live integration checks require authorised test accounts and delivery configuration.
 
 The current site could not be reliably retrieved, so its original brand assets, media, content and redirects have not been migrated. The new Madrassa homepage is implemented with a provisional visual direction. Fee payments are recorded receipts, not card charges; operational HR does not include payroll; marketing delivery is blocked until consent management is added.

@@ -40,6 +40,7 @@ export interface AppOptions extends StoreOptions {
   staticDirectory?: string;
   verifyToken?: (token: string) => Promise<{ id: string; aal?: string } | null>;
   requireMfa?: boolean;
+  loopbackPreview?: boolean;
   trustedProxies?: string[] | false;
   rateLimitMax?: number;
 }
@@ -66,10 +67,33 @@ export function validateTrustedProxies(
   );
   return value;
 }
+export function validateLoopbackPreview(enabled = false, origin?: string) {
+  if (!enabled) return false;
+  let allowed = false;
+  try {
+    const url = new URL(origin || '');
+    allowed =
+      url.protocol === 'http:' &&
+      ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) &&
+      !url.username &&
+      !url.password &&
+      url.pathname === '/' &&
+      !url.search &&
+      !url.hash &&
+      url.origin === origin?.replace(/\/$/, '');
+  } catch {}
+  ensure(
+    allowed,
+    500,
+    'AMF_LOOPBACK_PREVIEW requires an exact HTTP loopback APP_ORIGIN without credentials, path, query or fragment.',
+  );
+  return true;
+}
 export async function buildApp(options: AppOptions = {}) {
   const production = options.production ?? process.env.NODE_ENV === 'production',
     demo = options.demo === true;
   const trustedProxies = validateTrustedProxies(options.trustedProxies);
+  const loopbackPreview = validateLoopbackPreview(options.loopbackPreview, options.origin);
   ensure(!(production && demo), 500, 'Demo authentication cannot run in production.');
   ensure(!(demo && options.databaseUrl), 500, 'Demo mode must use a local synthetic database.');
   ensure(
@@ -128,6 +152,7 @@ export async function buildApp(options: AppOptions = {}) {
     await store.close();
   });
   await app.register(helmet, {
+    ...(loopbackPreview ? { strictTransportSecurity: false } : {}),
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
@@ -137,6 +162,7 @@ export async function buildApp(options: AppOptions = {}) {
         connectSrc: ["'self'", ...(options.supabaseUrl ? [options.supabaseUrl] : [])],
         objectSrc: ["'none'"],
         frameAncestors: ["'none'"],
+        ...(loopbackPreview ? { upgradeInsecureRequests: null } : {}),
       },
     },
   });

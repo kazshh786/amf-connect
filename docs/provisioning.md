@@ -1,6 +1,6 @@
 # AMF hosted environment — 27 December 2026
 
-The independent AMF Supabase project has been created and its application database initialized. This is a database provisioning record; the web/API service has not yet been deployed.
+The independent AMF Supabase project is initialized, and the web/API service and scheduler are running privately on the existing VPS. The dedicated database login and local service checks have passed. The first administrator identity, MFA sign-in and an actual private browser access route remain to be completed.
 
 ## Project
 
@@ -30,7 +30,7 @@ Supabase migration history records:
 
 The database contains the eight private application tables: `accounts`, `entities`, `metadata`, `outbox`, `push_devices`, `push_tickets`, `email_suppressions` and `webhook_events`.
 
-Only reference data was initialized: three subjects, four Urdu groups, four Arabic groups, Islamic Studies bands A1/A2/B1/B2/C1/C2/D1/D2/E1/E2, and the organisation settings. There are no accounts, pupils, staff, invoices, schedules or queued messages. The settings retain the application's provisional 10:00–13:00 times and `office@example.invalid` contact address; configure the actual values before publication.
+Only reference data was initialized: three subjects, four Urdu groups, four Arabic groups, Islamic Studies bands A1/A2/B1/B2/C1/C2/D1/D2/E1/E2, and the organisation settings. The post-start check found 22 reference entities, zero Supabase Auth users, zero AMF accounts, zero staff profiles and an empty outbox. No pupils, invoices or schedules have been loaded. The settings retain the application's provisional 10:00–13:00 times and `office@example.invalid` contact address; configure the actual values before publication.
 
 ## Verification completed
 
@@ -41,9 +41,9 @@ Only reference data was initialized: three subjects, four Urdu groups, four Arab
 - The recipient/account foreign-key indexes are installed. Final provider privilege revokes are now applied automatically after notification DDL by `pnpm db:migrate --apply`.
 - Supabase's security, performance and health checks all completed. There were no warning or critical findings and no security findings. Remaining informational notices concern newly unused indexes and Auth's fixed ten-connection allocation. Review Auth allocation before changing instance size; see [Supabase production guidance](https://supabase.com/docs/guides/deployment/going-into-prod).
 - A focused local PostgreSQL privilege regression verifies that permissive provider defaults are removed, including for a role with `BYPASSRLS`, while the server role retains working read/write access. Repeated application and databases without Supabase roles are covered.
-- A hosted `SET ROLE amf_app` probe was rejected because the connector's session does not have permission to assume that role. No probe data remained. Hosted runtime read/write access is therefore still unverified and must be tested through the actual dedicated login.
+- An earlier hosted `SET ROLE amf_app` probe was rejected because the connector's session does not have permission to assume that role. No probe data remained and the connector's privileges were not expanded. The actual dedicated runtime login has now been tested separately from the VPS, with verified TLS and a successful rolled-back read/write transaction.
 
-The API URL and modern publishable key have been placed in an ignored local `.env` with mode `0600`. It contains no database credential or server Auth secret. Live delivery and invitations remain disabled. Credentials are not committed to this repository.
+The API URL and modern publishable key are in an ignored local `.env` with mode `0600`; that local file contains no database credential or server Auth secret. The VPS uses a separate protected `.env.staging`, also mode `0600`, containing its runtime database connection. Live delivery and invitations remain disabled. Credentials are not committed to this repository.
 
 ## Authentication and connection configuration
 
@@ -54,28 +54,43 @@ The AMF dashboard is accessible and the following settings were saved and checke
 - Public signup is disabled. Anonymous sign-in and manual identity linking remain disabled; email confirmation remains enabled.
 - TOTP authenticator factors are enabled. The provider's limit on unverified AAL1 sessions is enabled. Application administrators must also complete the API's MFA requirement.
 
-The dashboard's actual session-pooler endpoint is `aws-1-eu-west-2.pooler.supabase.com:5432`, database `postgres`. The owner example uses `postgres.qasgliawnpetgdxmevch`; it is not the runtime credential. Choose direct IPv6 or the IPv4 session pooler after inspecting the VPS, and verify the dedicated login over TLS before use. No database password was entered, changed or retrieved.
+The dashboard's actual session-pooler endpoint is `aws-1-eu-west-2.pooler.supabase.com:5432`, database `postgres`. The VPS uses this IPv4 endpoint with the dedicated pooler username `amf_staging_runtime.qasgliawnpetgdxmevch`; the authenticated PostgreSQL role is `amf_staging_runtime`. The migration-owner example is not used by the application. The operator set the role's password through the dashboard and entered it directly into the secure server input. The preparation helper consumed the temporary password variable into the protected runtime connection without displaying the secret.
 
-These settings prepare the intended origin; they do not deploy a website, change DNS, create an administrator or send an invitation.
+These Auth settings prepare the intended origin. The hostname has not been published, no administrator has been created, and no invitation has been sent.
 
-## Private staging preparation
+## Private staging deployment
 
-The operator enrolled the existing VPS and enabled a single writable application directory, `/opt/amf-connect-staging`. The reviewed `2083e61` checkout is in its `app` subdirectory and the image `amf-connect-staging:2083e61` built successfully on that host. The protected `.env.staging` is outside the build context, mode `0600`. No AMF application container has been started yet; its database password is still required.
+The operator enrolled the existing VPS and enabled a single writable application directory, `/opt/amf-connect-staging`. At the first private service start, its `app` checkout was at `276876c` and the image was `amf-connect-staging:2083e61`, built and verified on that host. The later checkout added deployment helpers and documentation without changing the application in that image. The protected `.env.staging` is outside the build context, mode `0600`.
 
-The dedicated `amf_staging_runtime` login is provisioned with inherited `amf_app` access and a 15-connection limit. Catalog verification confirms no superuser, RLS bypass, database/role creation or replication privileges, and no ownership of AMF objects. Its password must be set by the operator using the AMF dashboard's custom-role password form, then entered directly into the secure server input. Neither migration contains a password.
+The dedicated `amf_staging_runtime` login inherits `amf_app` access and has a 15-connection limit. Both catalog inspection and the actual authenticated runtime probe confirmed no superuser, RLS bypass, database/role creation or replication privileges, and no ownership of AMF objects. Neither role-provisioning migration contains a password.
 
-SSL enforcement is enabled for the AMF database. The project's official CA certificate was downloaded from the dashboard's certificate link into `supabase-ca.crt`. A real connection from the VPS verified both the certificate chain and pooler hostname using TLS 1.3. This is a transport check; authenticated database reads and writes remain to be verified after credential setup.
+SSL enforcement is enabled for the AMF database. The project's official CA certificate was downloaded from the dashboard's certificate link into `supabase-ca.crt` and mounted read-only in the containers. The runtime connection uses `sslmode=verify-full` with that CA. The initial transport check verified the certificate chain and pooler hostname using TLS 1.3. The subsequent authenticated probe confirmed a verified encrypted connection, read access, and insert/update/delete access. Its transaction was rolled back; the metadata revision was unchanged and no probe entity remained.
 
-The host has Docker but no Compose plugin, so `deploy/staging/start.sh` prepares separate API and scheduler containers using plain Docker. It binds only `127.0.0.1:5100`, enforces disabled live delivery/invitations, and does not replace existing containers or networks. `deploy/staging/prepare-env.mjs` constructs the verified-TLS connection from the temporary secure password variable without printing the credential. See [operations.md](operations.md) for the credential and release gates.
+The host has Docker but no Compose plugin, so `deploy/staging/start.sh` started separate API and scheduler containers using plain Docker. The API binds only host `127.0.0.1:5100`; the scheduler publishes no host port. Both run as the non-root `node` user with read-only filesystems, dropped capabilities and resource limits. The API is limited to one CPU and 1 GiB memory; the scheduler to half a CPU and 256 MiB. Existing containers and services were left in place.
+
+The following checks passed after startup:
+
+| Check | Observed result |
+| ----- | --------------- |
+| API container | Running; Docker health check healthy |
+| Scheduler container | Running |
+| Local `/health/ready` | HTTP 200, including a database query |
+| Local `/v1/bootstrap` without authentication | HTTP 401 |
+| Local `/app` | HTTP 200 |
+| Runtime mode | Production configuration; demo disabled and zero demo accounts |
+| Administrator MFA | Required |
+| Invitations and external deliveries | Disabled |
+| Scheduler cycle | Zero reminders queued; zero messages processed; delivery disabled |
+| Existing unrelated containers | Still running; their existing health checks remained healthy |
+
+The scheduler runs automation and delivery processing sequentially with a 60-second interval. The legacy Compose and systemd examples are alternatives, not additional jobs to install alongside it. These local HTTP checks establish service readiness; they do not establish browser access, an HTTPS gateway or a real end-user sign-in. See [operations.md](operations.md) for the credential and release gates.
 
 ## Remaining access and deployment work
 
-1. Complete the dedicated runtime password setup through the prepared dashboard form and secure server input. Browser credential creation must be performed by the operator. The connected database tool does not expose that secure credential flow.
-2. Finalize the protected runtime connection and verify it using `amf_staging_runtime`, never the migration owner. Do not put passwords in migration history, Git, issues or chat.
-3. Test the actual runtime role through the confirmed provider endpoint with certificate verification and a rolled-back write transaction. See [Supabase's connection guide](https://supabase.com/docs/guides/database/connecting-to-postgres).
-4. Establish the first administrator's verified identity and MFA. The intended origin and exact invite/recovery redirects are configured, with public signup disabled. DNS has not been changed; add a private staging callback only after its actual access address is known.
-5. Start the prepared private API container and establish an actual private browser access route. Keep the listener bound to host loopback; the example public Nginx vhost is not a private staging gate. This repository's GitHub workflow verifies builds; it does not deploy them.
-6. Start the independent scheduler container after API and database verification. The private staging helper runs automation and delivery processing sequentially with a 60-second interval; external delivery remains disabled. The legacy Compose and systemd examples remain alternatives, not additional jobs to install alongside this scheduler.
-7. Verify the actual runtime login, HTTPS readiness, real sign-in/MFA, role boundaries and a backup restore before loading family records. Configure the AMF email sender and test authorised delivery separately. Native signing and physical-device notification checks remain release work.
+1. Establish and verify an actual private browser access route while retaining the host loopback listener. The example public Nginx vhost is not a private staging gate. This repository's GitHub workflow verifies builds; it does not deploy them.
+2. Create the first administrator's verified Supabase Auth identity, map its actual UUID and matching email to AMF, then complete a real sign-in and MFA enrolment. Public signup remains disabled. Add any private staging callback only after its actual access address is known.
+3. Verify deployed role boundaries with authorised test accounts and rehearse a backup restore before loading family records. Database transport verification and local HTTP readiness do not replace these checks.
+4. Configure the actual organisation contact details and Sunday defaults, and complete the existing site's brand, content and redirect inventory before any root-domain migration.
+5. Configure the AMF sender and test authorised delivery separately. Native signing, app-store release and physical-device notification checks remain release work. Keep live delivery and invitations disabled until their integration checks are authorised and complete.
 
 See [operations.md](operations.md) for the runbook and [verification.md](verification.md) for the application test evidence and release boundaries.
