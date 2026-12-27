@@ -33,6 +33,12 @@ The encrypted recovery workflow in [PR #7](https://github.com/kazshh786/amf-conn
 
 The native staffing and published-register correction in [PR #8](https://github.com/kazshh786/amf-connect/pull/8), application commit `ae314f5`, passed all three jobs in [CI run 52110970047](https://github.com/kazshh786/amf-connect/actions/runs/52110970047). The run passed **100 backend/domain/delivery/recovery Node checks, thirteen browser workflows, twelve native checks and twelve Python checks**. Both native exports, strict TypeScript and the production-container integration also passed; each platform export contained 723 modules. The four new API cases cover published/draft register isolation, date and closure handling, and role boundaries. The four new native cases cover programme selection, explicit targets, captured versions and stale request contexts. This evidence verifies the source and exported bundles; it does not establish physical-device behavior or a signed native release.
 
+The curriculum release's final automated run, source head, reviewed VPS image
+and private application rollout receipt are recorded in
+[PR #9](https://github.com/kazshh786/amf-connect/pull/9). Its recovery evidence is
+recorded separately below. See the [curriculum guide](curriculum.md) for the
+class/year, cover, file and catalogue boundaries.
+
 ## Implementation defects corrected during review
 
 - Delayed responses from a previous browser identity no longer replace the current account's workspace.
@@ -64,7 +70,7 @@ Local readiness returned HTTP 200, unauthenticated bootstrap returned HTTP 401, 
 
 The first explicitly approved update applied `amf-connect-staging:4e323c5` to both AMF containers. On 27 December 2026 at **12:32:29 UTC**, the Sunday operations update replaced it with `amf-connect-staging:9e900fc`, image ID `sha256:8b43bd385a4bd78aa93ec55a57be8b76e9792b3dae51ffff4511af7523ee9ef8`. That release passed readiness, anonymous-access denial and portal checks, and its image was used for the recovery rehearsal recorded below.
 
-The native staffing and published-register correction was then built on the VPS and applied on **27 December 2026 at 12:50:59 UTC**. Both the API and scheduler now use **`amf-connect-staging:ae314f5`**, image ID `sha256:6691fbc093f97d1a30e232f6c38180fe506ad6f539565eaab11f01f1ff41a524`. The API is healthy and the scheduler is running. Post-update readiness returned HTTP 200, unauthenticated bootstrap HTTP 401 and the portal HTTP 200. The previous `9e900fc` containers are retained stopped for rollback.
+The native staffing and published-register correction was then built on the VPS and applied on **27 December 2026 at 12:50:59 UTC**. At that update, both the API and scheduler ran **`amf-connect-staging:ae314f5`**, image ID `sha256:6691fbc093f97d1a30e232f6c38180fe506ad6f539565eaab11f01f1ff41a524`. The API was healthy and the scheduler was running. Post-update readiness returned HTTP 200, unauthenticated bootstrap HTTP 401 and the portal HTTP 200. The previous `9e900fc` containers were retained stopped for rollback.
 
 The protected environment file's hash and HTTPS headers were unchanged. HSTS, the HTTPS upgrade CSP directive, the configured HTTPS origin and the private `127.0.0.1:5100` listener are preserved; the loopback header-changing option remains disabled. Live delivery and invitations remain disabled. A fresh database read confirmed one version-one draft with nine activities and 28 teaching slots, zero published programmes, zero outbox records and zero pupils. The operator's contact address and operating times remain intact. This update made no schema migration, public-site, DNS or KSOS change and did not publish the draft.
 
@@ -84,7 +90,27 @@ The rehearsal used the same `9e900fc` application image recorded above and the o
 
 The post-rehearsal inspection found no remaining recovery containers. The private API was healthy and the scheduler remained running on `9e900fc`, with only `127.0.0.1:5100` published. The application still held one working draft, no published programmes, eighteen groups, three subjects and one staff profile; no family records had been loaded.
 
-This establishes recovery of the **AMF application schema** and its account-to-Auth UUID links. It does not establish recovery of Supabase Auth users or MFA, provider settings or the VPS environment. The receipt explicitly records `supabaseAuthRecoveryVerified: false` and `offHostCopyVerified: false`. The encrypted backup and key remain local to the VPS, and no automatic application-backup schedule, off-host retention or separate key escrow has been established.
+### Curriculum schema and legacy compatibility
+
+The additive curriculum migration completed at **14:39:26 UTC** on 27 December 2026, as recorded in [the database deployment history](provisioning.md#applied-database-work). It added the ninth private table and reapplied the final grants and revokes. Existing account and entity payload digests were preserved, and no plans or files were seeded.
+
+The updated recovery helper then completed both a fresh v2 rehearsal and a restore of the retained pre-migration v1 snapshot:
+
+| Snapshot                            | Completion time (UTC)         | Tables | Rows | Curriculum file receipt                   |
+| ----------------------------------- | ----------------------------- | -----: | ---: | ----------------------------------------- |
+| v2, after curriculum migration      | `2026-12-27T14:48:28.953185Z` |      9 |   31 | `included: true`, `count: 0`, `bytes: 0`  |
+| v1, retained pre-migration snapshot | `2026-12-27T14:48:33.486097Z` |      8 |   31 | `included: false`, `count: 0`, `bytes: 0` |
+
+The encrypted archive SHA-256 values are:
+
+- v2: `b56974cc5670485af7533877dadee18a3991bab99fbc862d45447dc3e9b15d58`.
+- Retained v1: `b7e8167113a00d74c9d1a5df519f9b2f9b4a890fa7e421467d333014801dd6bb`.
+
+The helper runtime used image `bf0c384`, resolved to `sha256:21105c4d3405309eee64da7be63c2497604ac871c9e4b1757b85dbbabe8d7a53`, with the same official PostgreSQL 17.12 image and repository digest recorded above. Both receipts passed the schema/data comparison and restricted-role/RLS checks. The v1 result verifies that the updated helper still restores the earlier eight-table format without adding the curriculum table.
+
+The hosted v2 library was empty. This proves restoration of the nine-table schema and its current records, including the empty file table; it does not prove a populated-file hosted restore. Separate local tests restored an 8 MiB synthetic binary file into an isolated in-memory database, verified its bytes under the restricted reader, and detected content and metadata changes. Those local tests use PGlite's snapshot format, not the hosted PostgreSQL logical archive. At these recovery checks, deployment and browser verification of the curriculum application were still pending.
+
+These completed rehearsals establish recovery of the **AMF application schema** and its account-to-Auth UUID links. They do not establish recovery of Supabase Auth users or MFA, provider settings or the VPS environment. The receipts explicitly record `supabaseAuthRecoveryVerified: false` and `offHostCopyVerified: false`. The encrypted backups and key remain local to the VPS, and no automatic application-backup schedule, off-host retention or separate key escrow has been established.
 
 ## Release boundaries
 

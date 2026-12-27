@@ -31,6 +31,10 @@ const app = await buildApp({
   requireMfa: production ? process.env.REQUIRE_ADMIN_MFA !== 'false' : false,
   loopbackPreview: process.env.AMF_LOOPBACK_PREVIEW === 'true',
   trustedProxies,
+  planFileQuotaBytes:
+    process.env.AMF_PLAN_FILE_QUOTA_BYTES === undefined
+      ? undefined
+      : Number(process.env.AMF_PLAN_FILE_QUOTA_BYTES),
 });
 await app.listen({ host, port });
 for (const signal of ['SIGTERM', 'SIGINT'])

@@ -27,19 +27,31 @@ Supabase migration history records:
 | `20261227094548` | `amf_private_application_schema`                     |
 | `20261227094604` | `amf_notification_schema_and_private_access`         |
 | `20261227094748` | `amf_restricted_server_access_and_recipient_indexes` |
+| `20261227105529` | `amf_staging_runtime_role`                           |
+| `20261227105805` | `amf_enable_passwordless_runtime_login_setup`        |
+| `20261227143926` | `amf_private_curriculum_and_lesson_files`            |
 
-The database contains the eight private application tables: `accounts`, `entities`, `metadata`, `outbox`, `push_devices`, `push_tickets`, `email_suppressions` and `webhook_events`.
+The database contains nine private application tables: `accounts`, `entities`, `metadata`, `outbox`, `push_devices`, `push_tickets`, `email_suppressions`, `webhook_events` and `lesson_files`.
+
+The curriculum migration was applied atomically on 27 December 2026 at 14:39:26 UTC,
+after a fresh encrypted snapshot. It extends the entity-kind constraint for
+`lessonPlans`, adds private binary resource storage and reapplies the final role
+grants and provider revokes. The schema version is now 2. All existing account and
+entity payload digests matched before and after migration. No plans or files were
+seeded, and the working Sunday remained unpublished. A real restricted-runtime
+transaction verified binary insert/read/update and parent-plan deletion cascade,
+then rolled back with no probe records remaining.
 
 Only reference data was initially initialized: three subjects, four Urdu groups, four Arabic groups, Islamic Studies bands A1/A2/B1/B2/C1/C2/D1/D2/E1/E2, and the organisation settings. The initial post-start check found 22 reference entities and an empty outbox, before the first administrator and linked staff profile were created as recorded below. The operator subsequently supplied the real contact address, operating hours and first Sunday timetable. Those settings and an unpublished nine-activity programme are now saved through the application's validated commands. Quran uses the four Arabic groups; both Islamic Studies blocks use the ten Tarbiyah bands; Urdu uses its four groups. Teaching duties remain unassigned, supervision requirements await review, and no family roster was imported by this setup. The draft was not published and no messages were queued. Private timetable details are retained in the application rather than this public deployment record.
 
 ## Verification completed
 
-- All eight tables have row level security enabled and an `amf_backend` policy restricted to `amf_app`.
+- All nine tables have row level security enabled and an `amf_backend` policy restricted to `amf_app`.
 - The application group has the required schema and data privileges. It cannot log in, create databases or roles, replicate, bypass RLS, or act as a superuser. It owns no application table.
 - `anon`, `authenticated` and `service_role` have no schema usage, data privileges or inherited `amf_app` access.
 - An actual HTTPS request using the project's enabled modern publishable key was rejected with HTTP 406 / `PGRST106` for the `amf` schema. This verifies that the private schema is not exposed through the public Data API.
-- The recipient/account foreign-key indexes are installed. Final provider privilege revokes are now applied automatically after notification DDL by `pnpm db:migrate --apply`.
-- Supabase's security, performance and health checks all completed. There were no warning or critical findings and no security findings. Remaining informational notices concern newly unused indexes and Auth's fixed ten-connection allocation. Review Auth allocation before changing instance size; see [Supabase production guidance](https://supabase.com/docs/guides/deployment/going-into-prod).
+- The recipient/account foreign-key indexes are installed. Final provider privilege revokes and application grants are applied by `pnpm db:migrate --apply` after all base, curriculum and notification DDL, including `lesson_files`.
+- The initial security, performance and health checks completed without warning or critical findings. The later post-curriculum security check reported one Auth configuration warning: leaked-password protection is disabled. No private-table policy finding was reported. Review [Supabase's leaked-password protection setting](https://supabase.com/docs/guides/auth/password-security#password-strength-and-leaked-password-protection) before inviting families; the documentation places it on Pro and above. No plan upgrade or Auth configuration change was made. Initial informational notices also concerned unused indexes and Auth's fixed ten-connection allocation; see [Supabase production guidance](https://supabase.com/docs/guides/deployment/going-into-prod).
 - A focused local PostgreSQL privilege regression verifies that permissive provider defaults are removed, including for a role with `BYPASSRLS`, while the server role retains working read/write access. Repeated application and databases without Supabase roles are covered.
 - An earlier hosted `SET ROLE amf_app` probe was rejected because the connector's session does not have permission to assume that role. No probe data remained and the connector's privileges were not expanded. The actual dedicated runtime login has now been tested separately from the VPS, with verified TLS and a successful rolled-back read/write transaction.
 
@@ -111,11 +123,22 @@ The protected environment file's hash was unchanged. Post-update checks returned
 
 The follow-up correction in [PR #8](https://github.com/kazshh786/amf-connect/pull/8), application commit `ae314f5`, makes native staffing and role views follow the published programme and validates registers against its date, status and groups. All three jobs in [CI run 52110970047](https://github.com/kazshh786/amf-connect/actions/runs/52110970047) passed: 100 backend/domain/delivery/recovery Node checks, thirteen browser workflows, twelve native checks and twelve Python checks. Strict TypeScript, both native exports and the production-container integration also passed. These exports remain unsigned application bundles.
 
-The separate VPS image build succeeded at **12:49:59 UTC** on 27 December 2026. The private rollout completed at **12:50:59 UTC**, and both the API and scheduler now run **`amf-connect-staging:ae314f5`**, image ID `sha256:6691fbc093f97d1a30e232f6c38180fe506ad6f539565eaab11f01f1ff41a524`. The API is healthy and the scheduler is running. The previous `9e900fc` containers are retained stopped under names ending in `-before-ae314f5` for rollback.
+The separate VPS image build succeeded at **12:49:59 UTC** on 27 December 2026. The private rollout completed at **12:50:59 UTC**. At that update, both the API and scheduler ran **`amf-connect-staging:ae314f5`**, image ID `sha256:6691fbc093f97d1a30e232f6c38180fe506ad6f539565eaab11f01f1ff41a524`. The API was healthy and the scheduler was running. The previous `9e900fc` containers were retained stopped under names ending in `-before-ae314f5` for rollback.
 
 Readiness returned HTTP 200, unauthenticated bootstrap HTTP 401 and the portal HTTP 200. The protected environment hash and HTTPS headers are unchanged. The listener remains private at `127.0.0.1:5100`, and live delivery and invitations remain disabled. No schema migration, public-site, DNS or KSOS change accompanied this update.
 
 A fresh database read confirmed one version-one draft containing nine activities and 28 teaching slots, zero published programmes, zero outbox records and zero pupils. The operator's contact address and operating times are intact. The private programme remains unpublished; signed native distribution and physical-device checks remain pending.
+
+## Curriculum application release record
+
+The curriculum update adds separate class/year lesson plans, teaching completion,
+private resources, annual planning and timetable access in the web and native
+clients. [PR #9](https://github.com/kazshh786/amf-connect/pull/9) records the latest
+source head, automated check run, reviewed VPS image and private rollout outcome.
+The [curriculum guide](curriculum.md) describes the teacher, administrator and
+cover workflows. The schema migration and recovery rehearsals documented here
+are separate from activation of the API and scheduler; use the PR's release
+receipt to confirm the application version currently applied.
 
 ## Backup and recovery status
 
@@ -125,7 +148,11 @@ The [private recovery workflow](../deploy/staging/recovery.md) passed on **27 De
 
 The post-rehearsal host check found no recovery containers left behind, the API healthy and the scheduler running on the then-current `9e900fc` image, with only the private loopback port published. That application read confirmed one working draft, no published programmes, eighteen groups, three subjects, one staff profile and no family records. See [verification.md](verification.md#backup-and-recovery-evidence) for the encrypted backup hash, exact image IDs and focused test evidence. The later `ae314f5` application update did not rerun or change this recovery evidence.
 
-This rehearsal covers the application schema and preserved account UUID links. Supabase Auth/MFA recovery and off-host recovery remain unverified. The encrypted file and key remain local to the VPS; off-host retention, separate key escrow and an automatic application-backup schedule have not been established.
+After the curriculum migration, the updated helper completed a fresh **v2** rehearsal at **14:48:28.953185 UTC** on 27 December 2026: nine tables and 31 rows matched, with `curriculumFiles` reporting `included: true`, `count: 0` and `bytes: 0`. It also restored the retained pre-migration **v1** snapshot at **14:48:33.486097 UTC**: eight tables and 31 rows matched, with `included: false`, `count: 0` and `bytes: 0`. Both restricted-role/RLS checks passed. The helper used image `bf0c384` and the same official PostgreSQL 17.12 image as the earlier rehearsal; exact image and archive hashes are recorded in [the recovery evidence](verification.md#curriculum-schema-and-legacy-compatibility).
+
+The v2 result covers the migrated schema with an empty private file library. A populated-file hosted restore has not been demonstrated; the 8 MiB synthetic binary restore was a separate isolated local test. At these checks, the curriculum application's deployment and browser verification remained pending. Running its image as a recovery helper was not an API or scheduler rollout.
+
+These rehearsals cover the application schema and preserved account UUID links. Both new receipts retain `supabaseAuthRecoveryVerified: false` and `offHostCopyVerified: false`. Supabase Auth/MFA recovery and off-host recovery remain unverified. The encrypted files and key remain local to the VPS; off-host retention, separate key escrow and an automatic application-backup schedule have not been established.
 
 ## Remaining access and deployment work
 

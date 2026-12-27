@@ -1,5 +1,6 @@
 import Mfa from './Mfa';
 import Accounts from './Accounts';
+import Curriculum, { SessionLessonPlans } from './Curriculum';
 import { SignInForm, PasswordSetup } from './AuthForms';
 import { downloadCalendar } from './calendar';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -55,6 +56,7 @@ import {
   initials,
   today,
   type ViewProps,
+  type PlanNavigation,
 } from './ui';
 import { Classes, Dashboard, Registers, Schedule, StaffView, Students } from './operations';
 import {
@@ -145,6 +147,10 @@ function AuthenticatedApp({ config }: { config: AppConfig }) {
   const [busy, setBusy] = useState(false);
   const [role, setRole] = useState<Role>('admin');
   const [view, setView] = useState('Overview');
+  const [curriculumIntent, setCurriculumIntent] = useState<{
+    key: number;
+    value: PlanNavigation;
+  } | null>(null);
   const [sessionId, setSessionId] = useState('');
   const [toast, setToast] = useState('');
   const [modal, setModal] = useState<{
@@ -166,6 +172,7 @@ function AuthenticatedApp({ config }: { config: AppConfig }) {
     setData(null);
     setModal(null);
     setView('Overview');
+    setCurriculumIntent(null);
     setSessionId('');
     setError('');
     setToast('');
@@ -496,6 +503,7 @@ function AuthenticatedApp({ config }: { config: AppConfig }) {
           { label: 'Classes', icon: BookOpen },
           { label: 'Students', icon: GraduationCap },
           { label: 'Registers', icon: CheckCheck },
+          { label: 'Curriculum', icon: GraduationCap },
           { label: 'HR & leave', icon: HeartHandshake },
           { label: 'Finance', icon: Wallet },
           { label: 'Communications', icon: Mail },
@@ -511,6 +519,7 @@ function AuthenticatedApp({ config }: { config: AppConfig }) {
             { label: 'My timetable', icon: CalendarDays },
             { label: 'Classes', icon: BookOpen },
             { label: 'Registers', icon: CheckCheck },
+            { label: 'Curriculum', icon: BookOpen },
             { label: 'Learning', icon: GraduationCap },
             { label: 'Availability & leave', icon: HeartHandshake },
             { label: 'Announcements', icon: Bell },
@@ -527,6 +536,7 @@ function AuthenticatedApp({ config }: { config: AppConfig }) {
           ];
   const navigate = (next: string) => {
     if (nav.some((n) => n.label === next)) {
+      if (next === 'Curriculum') setCurriculumIntent(null);
       setView(next);
       setMenu(false);
       window.scrollTo({ top: 0, behavior: 'instant' });
@@ -553,12 +563,21 @@ function AuthenticatedApp({ config }: { config: AppConfig }) {
     refresh,
     commit,
     busy,
+    actionError: error,
+    clearActionError: () => setError(''),
     open: (title, body, description) => {
       setError('');
       setModal({ key: Date.now(), title, body, description });
     },
     close: () => setModal(null),
     navigate,
+    openCurriculum: (intent) => {
+      if (role === 'parent') return;
+      setCurriculumIntent({ key: Date.now(), value: intent });
+      setView('Curriculum');
+      setMenu(false);
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    },
   };
   let content: React.ReactNode;
   if (view === 'Overview')
@@ -570,7 +589,15 @@ function AuthenticatedApp({ config }: { config: AppConfig }) {
       ) : (
         <ParentHome {...props} />
       );
-  else if (view === 'Schedule') content = <Schedule {...props} />;
+  else if (view === 'Schedule')
+    content = (
+      <>
+        <Schedule {...props} />
+        <SessionLessonPlans {...props} />
+      </>
+    );
+  else if (view === 'Curriculum' && role !== 'parent')
+    content = <Curriculum key={data.actor.id + ':' + role} {...props} intent={curriculumIntent} />;
   else if (view === 'Staff & cover') content = <StaffView {...props} />;
   else if (view === 'Classes') content = <Classes {...props} />;
   else if (view === 'Students' || view === 'My children') content = <Students {...props} />;
@@ -589,7 +616,10 @@ function AuthenticatedApp({ config }: { config: AppConfig }) {
     const items =
       role === 'teacher'
         ? props.session?.items.filter(
-            (i) => i.visibility === 'staff' || i.slots.some((s) => s.staffId === me?.id),
+            (i) =>
+              data.actor.allClasses ||
+              i.visibility === 'staff' ||
+              i.slots.some((s) => s.staffId === me?.id),
           )
         : props.session?.items;
     content = (
@@ -618,6 +648,7 @@ function AuthenticatedApp({ config }: { config: AppConfig }) {
         >
           <Agenda session={props.session} items={items} />
         </Panel>
+        <SessionLessonPlans {...props} />
       </>
     );
   }
@@ -668,6 +699,7 @@ function AuthenticatedApp({ config }: { config: AppConfig }) {
               value={role}
               onChange={(e) => {
                 setRole(e.target.value as Role);
+                setCurriculumIntent(null);
                 setView('Overview');
                 setMenu(false);
               }}

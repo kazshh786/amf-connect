@@ -13,7 +13,7 @@
     "build": "vite build --config apps/web/vite.config.ts",
     "start": "node --env-file-if-exists=.env --import tsx apps/api/src/server.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --import tsx --test --test-concurrency=1 packages/domain/*.test.mjs apps/api/tests/*.test.ts scripts/*.test.ts",
+    "test": "node --import tsx --test --test-concurrency=1 packages/domain/*.test.mjs packages/curriculum/*.test.ts apps/api/tests/*.test.ts scripts/*.test.ts",
     "test:domain": "node --test packages/domain/*.test.mjs",
     "test:e2e": "playwright test",
     "worker": "node --env-file-if-exists=.env --import tsx scripts/deliveries.ts",

@@ -35,6 +35,15 @@ export const initials = (name: string) =>
     .slice(0, 2)
     .map((s) => s[0])
     .join('');
+export interface PlanNavigation {
+  groupId?: string;
+  academicYear?: string;
+  planId?: string;
+  plannedDate?: string;
+  period?: number;
+  sessionId?: string;
+  itemId?: string;
+}
 export interface ViewProps {
   data: Bootstrap;
   config: AppConfig;
@@ -45,9 +54,12 @@ export interface ViewProps {
   refresh: () => Promise<void>;
   commit: (command: Command, success?: string) => Promise<boolean>;
   busy: boolean;
+  actionError?: string;
+  clearActionError?: () => void;
   open: (title: string, body: React.ReactNode, description?: string) => void;
   close: () => void;
   navigate: (view: string) => void;
+  openCurriculum?: (intent: PlanNavigation) => void;
 }
 export function Button({
   children,

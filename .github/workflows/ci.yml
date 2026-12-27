@@ -41,6 +41,16 @@ jobs:
           name: browser-test-report
           path: playwright-report/
           retention-days: 7
+      - name: Save curriculum review screenshots
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: curriculum-ui-review
+          path: |
+            test-results/**/curriculum-desktop.png
+            test-results/**/curriculum-mobile.png
+          if-no-files-found: ignore
+          retention-days: 7
   native:
     runs-on: ubuntu-latest
     timeout-minutes: 15

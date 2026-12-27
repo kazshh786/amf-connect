@@ -58,7 +58,7 @@ test('final migration revokes provider defaults after notification DDL and prese
       WHERE n.nspname='amf' AND c.relkind='r'
         AND r.rolname IN ('anon','authenticated','service_role','unrelated_client','amf_app')
     `);
-    assert.equal(permissions.rows.length, 8 * 5);
+    assert.equal(permissions.rows.length, 9 * 5);
     for (const row of permissions.rows) {
       const expected = row.rolname === 'amf_app';
       for (const key of ['schema_usage', 'can_select', 'can_insert', 'can_update', 'can_delete']) {

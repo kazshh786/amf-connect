@@ -1,4 +1,9 @@
-import type { Actor, Bootstrap, AccountAdmin } from '../../../packages/contracts/src/index.js';
+import type {
+  Actor,
+  Bootstrap,
+  AccountAdmin,
+  LessonPlan,
+} from '../../../packages/contracts/src/index.js';
 export interface Account extends Actor {
   active: boolean;
   authSubject?: string;
@@ -27,7 +32,12 @@ export interface OutboxRecord {
   lockedAt?: string;
   sentAt?: string;
 }
-export type State = Omit<Bootstrap, 'actor' | 'demo' | 'accounts'> & {
+export type StoredLessonPlan = Omit<LessonPlan, 'canEdit' | 'canComplete'>;
+export type State = Omit<
+  Bootstrap,
+  'actor' | 'demo' | 'accounts' | 'lessonPlans' | 'editablePlanGroupIds'
+> & {
+  lessonPlans: StoredLessonPlan[];
   accounts: Account[];
   publishedSessions: Bootstrap['sessions'];
   devices: { token: string; accountId: string; platform: 'ios' | 'android' }[];

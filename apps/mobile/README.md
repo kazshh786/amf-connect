@@ -126,4 +126,35 @@ Official implementation references:
 - [Supabase authenticator assurance levels](https://supabase.com/docs/reference/javascript/auth-mfa-getauthenticatorassurancelevel)
 - [Supabase MFA challenge and verification](https://supabase.com/docs/reference/javascript/auth-mfa-challengeandverify)
 
-The shared contract source is imported directly from `../../packages/contracts`. Metro explicitly watches that directory. Keep this folder inside the supplied monorepo when installing and building it.
+The shared contract and catalogue sources are imported directly from
+`../../packages/contracts` and `../../packages/curriculum`. Metro explicitly
+watches both directories. Keep this folder inside the supplied monorepo when
+installing and building it.
+
+## Curriculum and private resources
+
+Staff open **Learning → Curriculum** to select a class/year, plan individual
+topics, build an annual sequence with skipped Sundays, record teaching completion,
+reopen a lesson with a reason, and read the cover handover. Schedule cards open
+the matching lesson plan directly. Parent-only views retain the existing learning
+and homework screens.
+
+File picking uses Expo DocumentPicker **58.0.5**, private caching uses FileSystem
+**58.0.18**, and the native open/save sheet uses Sharing **58.0.25**, all pinned to
+the installed Expo SDK’s compatible versions. Uploads are bounded to 8 MiB per
+file. Downloads use an Authorization header and an app-private cache, with a
+deadline and captured account/role/plan/version checks. Cached downloads are
+cleared when leaving the curriculum workspace. There are no public file links.
+
+The curriculum tests additionally cover Sunday generation over daylight-saving
+changes, excluded holidays, academic-year overflow, distinct class progress and
+resource contexts that become stale after account, role, plan or version changes.
+See [the curriculum guide](../../docs/curriculum.md) for permissions, supported
+formats, catalogue evidence and the distinction between lesson plans and
+published parent homework.
+
+Official resource API references:
+
+- [Expo DocumentPicker](https://docs.expo.dev/versions/latest/sdk/document-picker/)
+- [Expo FileSystem](https://docs.expo.dev/versions/latest/sdk/filesystem/)
+- [Expo Sharing](https://docs.expo.dev/versions/latest/sdk/sharing/)

@@ -37,6 +37,7 @@ export function emptyState(): State {
     leaveRequests: [],
     invoices: [],
     lessons: [],
+    lessonPlans: [],
     assessments: [],
     announcements: [],
     threads: [],

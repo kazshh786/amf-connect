@@ -12,6 +12,7 @@ import { DomainError, ensure, type Account } from './types.js';
 import { actorFor, isAdmin, canTeach, scopedBootstrap, sessionForTarget } from './access.js';
 import { commandSchema } from './validation.js';
 import { executeCommand } from './service.js';
+import { registerLessonPlanFileRoutes } from './lesson-plans.js';
 import { registerAccountRoutes, type IdentityAdmin } from './accounts.js';
 import { evaluateCoverage, coverCandidates } from '../../../packages/domain/sunday.mjs';
 import {
@@ -43,6 +44,7 @@ export interface AppOptions extends StoreOptions {
   loopbackPreview?: boolean;
   trustedProxies?: string[] | false;
   rateLimitMax?: number;
+  planFileQuotaBytes?: number;
 }
 export function validateTrustedProxies(
   value: string[] | false = ['127.0.0.1', '::1'],
@@ -290,6 +292,7 @@ export async function buildApp(options: AppOptions = {}) {
       return executeCommand(state, account, parsed.data as Command, demo);
     });
   });
+  await registerLessonPlanFileRoutes(app, store, authenticate, options.planFileQuotaBytes);
   await registerAccountRoutes(app, store, authenticate, {
     demo,
     production,

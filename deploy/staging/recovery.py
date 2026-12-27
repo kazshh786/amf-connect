@@ -27,8 +27,17 @@ BACKUPS = STAGE / 'backups'
 KEY = BACKUPS / 'amf-backup.key'
 HELPER = Path(__file__).resolve().with_name('recovery-helper.mjs')
 ROLE_SQL = Path(__file__).resolve().parents[2] / 'db/production-role.sql'
-MAX_ARCHIVE = 32 * 1024 * 1024
+LEGACY_FORMAT = 'amf-schema-backup/v1'
+CURRENT_FORMAT = 'amf-schema-backup/v2'
+LEGACY_TABLES = ('accounts', 'email_suppressions', 'entities', 'metadata', 'outbox',
+                 'push_devices', 'push_tickets', 'webhook_events')
+CURRENT_TABLES = tuple(sorted((*LEGACY_TABLES, 'lesson_files')))
+FORMAT_TABLES = {LEGACY_FORMAT: LEGACY_TABLES, CURRENT_FORMAT: CURRENT_TABLES}
+ARCHIVE_LIMITS = {LEGACY_FORMAT: 32 * 1024 * 1024, CURRENT_FORMAT: 320 * 1024 * 1024}
+MAX_ARCHIVE = ARCHIVE_LIMITS[CURRENT_FORMAT]
+MAX_LIBRARY_BYTES = 128 * 1024 * 1024
 MAX_ENVELOPE = MAX_ARCHIVE + 65576
+RUN_SECONDS = 900
 FILENAME = re.compile(r'amf-schema-\d{8}T\d{6}Z-[a-f0-9]{12}\.amfenc')
 RESTORE_FAILURES = {
     b'AMF_RESTORE_SCHEMA_MISSING': 'missing-amf-schema',
@@ -251,6 +260,37 @@ def check_postgres_version(output, program):
             'Recovery requires PostgreSQL 17.12 or newer within major 17 for ' + program + '.')
 
 
+def check_available_memory(text):
+    available = re.search(r'^MemAvailable:\s+(\d+) kB$', text, re.MULTILINE)
+    require(available is not None and int(available.group(1)) >= 3 * 1024 * 1024,
+            'Recovery requires at least 3 GiB of currently available memory for its bounded helpers.')
+
+
+def validate_manifest(manifest):
+    require(isinstance(manifest, dict) and set(manifest) == {'format', 'pgMajor', 'schema', 'tables'},
+            'The authenticated backup manifest is invalid.')
+    version = manifest['format']
+    require(isinstance(version, str) and version in FORMAT_TABLES and manifest['pgMajor'] == 17,
+            'The authenticated backup format is unsupported.')
+    require(isinstance(manifest['schema'], str) and re.fullmatch(r'[a-f0-9]{64}', manifest['schema']),
+            'The authenticated schema fingerprint is invalid.')
+    tables = manifest['tables']
+    require(isinstance(tables, list) and all(isinstance(table, dict) for table in tables)
+            and tuple(table.get('name') for table in tables) == FORMAT_TABLES[version],
+            'The authenticated manifest does not contain the exact tables for its format.')
+    for table in tables:
+        files = table['name'] == 'lesson_files'
+        require(set(table) == ({'name', 'rows', 'sha256', 'bytes'} if files else {'name', 'rows', 'sha256'})
+                and type(table['rows']) is int and 0 <= table['rows'] <= 100000
+                and isinstance(table['sha256'], str) and re.fullmatch(r'[a-f0-9]{64}', table['sha256']),
+                'The authenticated table manifest is invalid.')
+        if files:
+            require(type(table['bytes']) is int and table['rows'] <= table['bytes'] <= MAX_LIBRARY_BYTES
+                    and table['bytes'] <= table['rows'] * 8 * 1024 * 1024,
+                    'The authenticated curriculum file totals exceed the supported limits.')
+    return version
+
+
 class Docker:
     def __init__(self):
         self.command = ['docker'] if os.geteuid() == 0 else ['sudo', '--non-interactive', 'docker']
@@ -273,7 +313,7 @@ class Docker:
             process.stdin.close()
             output = process.stdout.read(limit + 1)
             require(len(output) <= limit, 'Recovery stage ' + stage + ' exceeded its bounded output size.')
-            code = process.wait(timeout=120)
+            code = process.wait(timeout=RUN_SECONDS)
             suffix = restore_diagnostic(output) if stage == 'restore-amf-archive' else ''
             require(code == 0, 'Recovery stage ' + stage + ' failed (exit ' + str(code) + ')' + suffix
                     + '; sensitive diagnostics were suppressed.')
@@ -339,7 +379,8 @@ class Docker:
         if operation == 'source':
             mounts.append((STAGE / 'supabase-ca.crt', '/run/amf/supabase-ca.crt'))
         return self.create(image, ['/run/amf-recovery/helper.mjs', operation], network=network,
-                           mounts=mounts, env=env, stage='create-' + operation + '-helper')
+                           mounts=mounts, env=env, stage='create-' + operation + '-helper',
+                           memory='1g' if operation in ('encrypt', 'decrypt') else '512m')
 
     def cleanup(self):
         failed = False
@@ -399,18 +440,20 @@ def backup(docker, app_image, pg_image):
         require(value.endswith(b'\n') and len(value) <= 65536,
                 'The source schema, runtime role, RLS policies, or snapshot could not be verified.')
         check = json.loads(value)
+        require(validate_manifest(check['manifest']) == CURRENT_FORMAT,
+                'New backups require the complete nine-table curriculum schema.')
         snapshot = check['snapshot']
         require(re.fullmatch(r'[A-Fa-f0-9]+-[A-Fa-f0-9]+-[0-9]+', snapshot), 'The exported snapshot identifier is invalid.')
         environment = {**config, 'PGPASSFILE': '/tmp/pgpass', 'PGSSLMODE': 'verify-full',
                        'PGSSLROOTCERT': '/run/amf/supabase-ca.crt', 'PGCONNECT_TIMEOUT': '10',
                        'PGAPPNAME': 'amf-recovery-dump',
-                       'PGOPTIONS': '-c default_transaction_read_only=on -c statement_timeout=90000'}
+                       'PGOPTIONS': '-c default_transaction_read_only=on -c statement_timeout=300000'}
         flags = ['--format=custom', '--schema=amf', '--strict-names', '--enable-row-security',
                  '--column-inserts', '--no-privileges', '--no-comments', '--no-security-labels',
                  '--no-publications', '--no-subscriptions', '--no-password', '--lock-wait-timeout=10000',
                  '--snapshot=' + snapshot]
         dump_id = docker.create(pg_image, ['-c', 'umask 077; cat > /tmp/pgpass; exec pg_dump "$@"', 'pg_dump'] + flags,
-            network='bridge', env=environment, entrypoint='/bin/sh', stage='create-source-dump-helper',
+            network='bridge', env=environment, entrypoint='/bin/sh', stage='create-source-dump-helper', memory='1g',
             mounts=[(STAGE / 'supabase-ca.crt', '/run/amf/supabase-ca.crt')],
             extra=['--tmpfs', f'/tmp:rw,nosuid,nodev,noexec,size=1m,mode=0700,uid={os.geteuid()},gid={os.getegid()}'])
         archive = docker.run(['start', '--attach', '--interactive', dump_id], pgpass(config, password), MAX_ARCHIVE,
@@ -428,8 +471,10 @@ def backup(docker, app_image, pg_image):
     manifest = json.dumps(check['manifest'], sort_keys=True, separators=(',', ':')).encode()
     require(len(manifest) <= 65536, 'The backup manifest is too large.')
     payload = struct.pack('>I', len(manifest)) + manifest + archive
+    del archive
     encryption = docker.helper(app_image, 'encrypt', key=True)
     envelope = docker.run(['start', '--attach', '--interactive', encryption], payload, MAX_ENVELOPE, stage='encrypt-backup')
+    del payload
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
     name = f'amf-schema-{stamp}-{secrets.token_hex(6)}.amfenc'
     temporary = BACKUPS / (name + '.partial')
@@ -444,9 +489,11 @@ def unpack(payload):
     size = struct.unpack('>I', payload[:4])[0]
     require(0 < size <= 65536 and 4 + size < len(payload), 'The authenticated backup manifest is invalid.')
     manifest = json.loads(payload[4:4 + size])
-    archive = payload[4 + size:]
-    require(manifest.get('format') == 'amf-schema-backup/v1' and manifest.get('pgMajor') == 17
-            and archive.startswith(b'PGDMP') and len(archive) <= MAX_ARCHIVE,
+    version = validate_manifest(manifest)
+    # Keep one plaintext backing buffer instead of copying a large binary
+    # archive again. subprocess stdin accepts this read-only memory view.
+    archive = memoryview(payload)[4 + size:]
+    require(archive[:5] == b'PGDMP' and len(archive) <= ARCHIVE_LIMITS[version],
             'The authenticated backup format is unsupported.')
     return manifest, archive
 
@@ -454,18 +501,22 @@ def unpack(payload):
 def rehearse(docker, name, app_image, pg_image, pg_uid, pg_gid):
     require(FILENAME.fullmatch(name), 'Supply the backup filename from the protected backup directory.')
     envelope = read_protected(BACKUPS / name, MAX_ENVELOPE)
+    envelope_digest = hashlib.sha256(envelope).hexdigest()
     decryptor = docker.helper(app_image, 'decrypt', key=True)
     # Authentication completes in the helper before it emits any plaintext.
     payload = docker.run(['start', '--attach', '--interactive', decryptor], envelope, MAX_ENVELOPE, stage='decrypt-backup')
+    del envelope
     expected, archive = unpack(payload)
+    del payload
     password = secrets.token_hex(32)
     target = docker.create(pg_image,
         ['postgres', '-c', 'listen_addresses=127.0.0.1', '-c', 'shared_buffers=32MB', '-c', 'max_connections=10',
-         '-c', 'unix_socket_permissions=0700', '-c', 'log_statement=none', '-c', 'log_min_error_statement=panic'],
-        entrypoint=None, user='postgres', interactive=False, memory='768m', stage='create-rehearsal-database',
+         '-c', 'unix_socket_permissions=0700', '-c', 'log_statement=none', '-c', 'log_min_error_statement=panic',
+         '-c', 'max_wal_size=256MB', '-c', 'min_wal_size=64MB', '-c', 'checkpoint_timeout=60s'],
+        entrypoint=None, user='postgres', interactive=False, memory='1536m', stage='create-rehearsal-database',
         env={'POSTGRES_DB': 'amf_recovery', 'POSTGRES_PASSWORD': password,
              'POSTGRES_INITDB_ARGS': '--auth-local=trust --auth-host=scram-sha-256'},
-        extra=['--tmpfs', f'/var/lib/postgresql/data:rw,nosuid,nodev,size=512m,mode=0700,uid={pg_uid},gid={pg_gid}',
+        extra=['--tmpfs', f'/var/lib/postgresql/data:rw,nosuid,nodev,size=1024m,mode=0700,uid={pg_uid},gid={pg_gid}',
                '--tmpfs', f'/var/run/postgresql:rw,nosuid,nodev,size=1m,mode=0700,uid={pg_uid},gid={pg_gid}',
                '--tmpfs', f'/tmp:rw,nosuid,nodev,noexec,size=1m,mode=0700,uid={pg_uid},gid={pg_gid}'])
     docker.run(['start', target], stage='start-rehearsal-database')
@@ -488,6 +539,7 @@ def rehearse(docker, name, app_image, pg_image, pg_uid, pg_gid):
                 '--username=postgres', '--dbname=amf_recovery', '--no-owner', '--no-privileges', '--no-tablespaces',
                 '--no-publications', '--no-subscriptions', '--single-transaction', '--exit-on-error', '--no-password'], archive,
                stage='restore-amf-archive')
+    del archive
     # The SQL is trusted repository code, not a migration that could seed or
     # transform recovered records. It is only applied inside the new container.
     role_sql = read_protected(ROLE_SQL, 65536, mode=None)
@@ -496,16 +548,21 @@ def rehearse(docker, name, app_image, pg_image, pg_uid, pg_gid):
               "NOCREATEROLE NOREPLICATION PASSWORD '" + password + "'; GRANT amf_app TO amf_recovery_reader;").encode()
     docker.run(sql, reader, stage='create-verification-role')
     verifier = docker.helper(app_image, 'verify', network='container:' + target,
-        env={'DATABASE_URL': 'postgresql://amf_recovery_reader:' + password + '@127.0.0.1:5432/amf_recovery?sslmode=disable'})
+        env={'DATABASE_URL': 'postgresql://amf_recovery_reader:' + password + '@127.0.0.1:5432/amf_recovery?sslmode=disable',
+             'AMF_RECOVERY_FORMAT': expected['format']})
     actual = json.loads(docker.run(['start', '--attach', '--interactive', verifier], stage='verify-restored-manifest'))['manifest']
+    validate_manifest(actual)
     require(expected == actual, 'Restored schema or row contents differ from the source snapshot.')
+    files = next((table for table in actual['tables'] if table['name'] == 'lesson_files'), None)
     report = {'status': 'passed', 'scope': 'amf schema and data only', 'backup': name,
-              'backupSha256': hashlib.sha256(envelope).hexdigest(),
+              'backupSha256': envelope_digest, 'format': actual['format'],
               'checkedAtUtc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
               'tables': len(actual['tables']), 'rows': sum(t['rows'] for t in actual['tables']),
               'appImageId': app_image, 'postgresImageId': pg_image,
               'restrictedRoleAndRlsVerified': True, 'offHostCopyVerified': False,
-              'supabaseAuthRecoveryVerified': False}
+              'supabaseAuthRecoveryVerified': False,
+              'curriculumFiles': {'included': files is not None, 'count': files['rows'] if files else 0,
+                                  'bytes': files['bytes'] if files else 0}}
     report_name = name + '.restore-' + secrets.token_hex(4) + '.json'
     save_new(BACKUPS / report_name, (json.dumps(report, indent=2) + '\n').encode())
     return report
@@ -519,6 +576,7 @@ def main():
     parser.add_argument('--pg-image', default='postgres:17.12-bookworm')
     args = parser.parse_args()
     require((args.operation == 'rehearse') == bool(args.filename), 'Only rehearse accepts and requires a backup filename.')
+    check_available_memory(Path('/proc/meminfo').read_text())
     safe_path(STAGE)
     safe_path(HELPER)
     safe_path(ROLE_SQL)
@@ -552,11 +610,11 @@ def main():
 if __name__ == '__main__':
     os.umask(0o077)
     def cancel(_signum, _frame):
-        raise RecoveryError('Recovery was interrupted or exceeded its five-minute deadline.')
+        raise RecoveryError('Recovery was interrupted or exceeded its fifteen-minute deadline.')
     signal.signal(signal.SIGALRM, cancel)
     signal.signal(signal.SIGTERM, cancel)
     signal.signal(signal.SIGINT, cancel)
-    signal.alarm(300)
+    signal.alarm(RUN_SECONDS)
     try:
         main()
     except RecoveryError as error:

@@ -86,6 +86,7 @@ smoke_unauth_status="$(curl --silent --show-error --output /dev/null --write-out
 # Use the running API container's actual DATABASE_URL, not the migration owner.
 docker exec --interactive "$smoke_api" node --input-type=module <<'JS'
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import pg from 'pg';
 const client = new pg.Client({connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 5000});
 let transactionOpen = false;
@@ -114,11 +115,33 @@ try {
   assert.equal((await client.query("INSERT INTO amf.entities(kind,id,payload) VALUES('audit',$1,$2::jsonb)", [probeId, JSON.stringify({id:probeId,action:'runtime.probe'})])).rowCount, 1);
   assert.equal((await client.query("UPDATE amf.entities SET payload=payload || '{\"checked\":true}'::jsonb WHERE kind='audit' AND id=$1", [probeId])).rowCount, 1);
   assert.equal((await client.query("DELETE FROM amf.entities WHERE kind='audit' AND id=$1", [probeId])).rowCount, 1);
+  // The private attachment table uses the same non-owner runtime role. Exercise
+  // binary parameters, checksum reads, updates, deletes and parent cascade in
+  // this disposable transaction; no probe bytes survive the rollback.
+  const planId = 'container-smoke-plan';
+  const fileId = 'container-smoke-file';
+  const content = Buffer.from('Private lesson resource\n', 'utf8');
+  const digest = createHash('sha256').update(content).digest('hex');
+  assert.equal((await client.query("INSERT INTO amf.entities(kind,id,payload) VALUES('lessonPlans',$1,$2::jsonb)", [planId, JSON.stringify({id:planId})])).rowCount, 1);
+  const addFile = () => client.query('INSERT INTO amf.lesson_files(id,plan_id,name,mime_type,size_bytes,sha256,contents) VALUES($1,$2,$3,$4,$5,$6,$7)', [fileId,planId,'resource.txt','text/plain',content.length,digest,content]);
+  assert.equal((await addFile()).rowCount, 1);
+  const {rows:[file]} = await client.query("SELECT contents,sha256,encode(sha256(contents),'hex') AS actual_hash,octet_length(contents) AS actual_size FROM amf.lesson_files WHERE id=$1", [fileId]);
+  assert.ok(Buffer.from(file.contents).equals(content));
+  assert.equal(file.sha256, digest);
+  assert.equal(file.actual_hash, digest);
+  assert.equal(file.actual_size, content.length);
+  assert.equal((await client.query("UPDATE amf.lesson_files SET name='updated-resource.txt' WHERE id=$1", [fileId])).rowCount, 1);
+  assert.equal((await client.query('DELETE FROM amf.lesson_files WHERE id=$1', [fileId])).rowCount, 1);
+  assert.equal((await addFile()).rowCount, 1);
+  assert.equal((await client.query("DELETE FROM amf.entities WHERE kind='lessonPlans' AND id=$1", [planId])).rowCount, 1);
+  assert.equal((await client.query('SELECT id FROM amf.lesson_files WHERE id=$1', [fileId])).rowCount, 0);
   await client.query('ROLLBACK');
   transactionOpen = false;
   assert.equal((await client.query("SELECT value FROM amf.metadata WHERE key='revision'")).rows[0].value, before.value);
   assert.equal((await client.query("SELECT id FROM amf.entities WHERE kind='audit' AND id=$1", [probeId])).rowCount, 0);
-  console.log('Production HTTP checks and non-owner PostgreSQL role/rollback probe passed.');
+  assert.equal((await client.query("SELECT id FROM amf.entities WHERE kind='lessonPlans' AND id=$1", [planId])).rowCount, 0);
+  assert.equal((await client.query('SELECT id FROM amf.lesson_files WHERE id=$1', [fileId])).rowCount, 0);
+  console.log('Production HTTP checks, non-owner PostgreSQL role and private binary CRUD/cascade/rollback probe passed.');
 } finally {
   if (transactionOpen) await client.query('ROLLBACK').catch(() => {});
   await client.end();
