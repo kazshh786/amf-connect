@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import {
   X,
   ArrowRight,
@@ -316,18 +316,26 @@ export function Modal({
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = ref.current!;
     el.showModal();
-    return () => el.close();
+    // Programmatic dismissal and replacement also need native focus restoration
+    // before React disconnects this dialog. A layout cleanup precedes removal.
+    return () => {
+      if (el.open) el.close();
+    };
   }, []);
+  const dismiss = () => {
+    if (ref.current?.open) ref.current.close();
+    onClose();
+  };
   return (
     <dialog
       ref={ref}
       className="modal"
       onCancel={(e) => {
         e.preventDefault();
-        onClose();
+        dismiss();
       }}
       aria-labelledby="modal-title"
     >
@@ -336,7 +344,7 @@ export function Modal({
           <h2 id="modal-title">{title}</h2>
           {description && <p>{description}</p>}
         </div>
-        <Button variant="ghost" aria-label="Close dialog" onClick={onClose}>
+        <Button variant="ghost" aria-label="Close dialog" onClick={dismiss}>
           <X size={20} />
         </Button>
       </header>

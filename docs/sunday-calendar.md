@@ -31,14 +31,13 @@ My timetable shows actual staff assignments and shared activities. Permission to
 teach a class does not, by itself, count as an assigned duty. An administrator
 can switch to All classes, including when using their teacher workspace. The
 administrator workspace opens All classes by default; teacher workspaces open
-My timetable. The
-up-next summary uses the person's actual assignments. The current-time marker
+My timetable. The up-next summary uses the person's actual assignments. The current-time marker
 appears only on the current London date; cancelled and completed programmes
 retain their status.
 
-Operational calendars use the published snapshot when one exists. A teacher
-never receives an administrator's unpublished working programme through a
-workspace switch. The administrator's Schedule editor uses the working snapshot
+Operational calendars use the published snapshot when one exists. The teacher
+workspace never displays the administrator's unpublished working programme.
+The administrator's Schedule editor uses the working snapshot
 and its existing programme selector; activity editing and removal remain
 explicit actions in the activity details. Changing an activity still follows
 the existing draft and publication rules.
