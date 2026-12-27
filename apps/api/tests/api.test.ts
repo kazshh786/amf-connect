@@ -7,6 +7,7 @@ import { buildApp, validateLoopbackPreview } from '../src/app.js';
 import { registerAccountRoutes } from '../src/accounts.js';
 import { demoState } from '../src/seed.js';
 import type {
+  Attendance,
   Bootstrap,
   Command,
   Coverage,
@@ -330,6 +331,199 @@ test('teacher can take own group register but cannot access another group', asyn
     ).statusCode,
     403,
   );
+});
+test('published registers survive an unpublished class removal for teachers and administrators', async () => {
+  const published = await session();
+  const draft = {
+    ...published,
+    items: published.items.filter((item) => item.id !== 'item-urdu'),
+  };
+  const saved = await cmd({
+    type: 'session.save',
+    session: draft,
+    expectedVersion: published.version,
+  });
+  assert.equal(saved.statusCode, 200, saved.body);
+  const working = await session();
+  for (const actor of ['teacher', 'admin']) {
+    const result = await cmd(
+      {
+        type: 'attendance.save',
+        records: [
+          {
+            id: 'published-register',
+            sessionId: published.id,
+            groupId: 'urdu/1',
+            studentId: 'student-1',
+            status: actor === 'teacher' ? 'present' : 'late',
+            note: 'Recorded against the published class',
+            recordedBy: 'ignored',
+          },
+        ],
+      },
+      actor,
+    );
+    assert.equal(result.statusCode, 200, result.body);
+    const current = await get();
+    assert.equal(current.attendance.length, 1);
+    assert.equal(current.attendance[0]?.recordedBy, actor);
+    assert.deepEqual(current.sessions[0], working);
+    assert.deepEqual(current.publishedSessions?.[0], published);
+  }
+});
+test('a class added only to a working draft cannot open a published register', async () => {
+  const original = await session();
+  assert.equal(
+    (
+      await cmd({
+        type: 'session.save',
+        session: { ...original, items: original.items.filter((i) => i.id !== 'item-urdu') },
+        expectedVersion: original.version,
+      })
+    ).statusCode,
+    200,
+  );
+  const withoutUrdu = await session();
+  assert.equal(
+    (
+      await cmd({
+        type: 'session.publish',
+        sessionId: original.id,
+        expectedVersion: withoutUrdu.version,
+      })
+    ).statusCode,
+    200,
+  );
+  const published = await session();
+  assert.equal(
+    (
+      await cmd({
+        type: 'session.save',
+        session: { ...published, items: original.items },
+        expectedVersion: published.version,
+      })
+    ).statusCode,
+    200,
+  );
+  for (const actor of ['teacher', 'admin', 'parent']) {
+    const result = await cmd(
+      {
+        type: 'attendance.save',
+        records: [
+          {
+            id: 'draft-only-register',
+            sessionId: original.id,
+            groupId: 'urdu/1',
+            studentId: 'student-1',
+            status: actor === 'parent' ? 'excused' : 'present',
+            note: '',
+            recordedBy: '',
+          },
+        ],
+      },
+      actor,
+    );
+    assert.equal(result.statusCode, 422, result.body);
+    assert.match(result.json().error, /not scheduled/);
+  }
+  assert.equal((await get()).attendance.length, 0);
+});
+test('working-only registers remain administrator-only with class and guardian boundaries intact', async () => {
+  const original = await session();
+  await app.amfStore.mutate((state) => {
+    state.publishedSessions = [];
+    state.sessions[0]!.status = 'draft';
+  });
+  const record: Attendance = {
+    id: 'unpublished-register',
+    sessionId: original.id,
+    groupId: 'urdu/1',
+    studentId: 'student-1',
+    status: 'excused',
+    note: '',
+    recordedBy: '',
+  };
+  for (const actor of ['teacher', 'parent'])
+    assert.equal(
+      (await cmd({ type: 'attendance.save', records: [record] }, actor)).statusCode,
+      403,
+    );
+  assert.equal((await cmd({ type: 'attendance.save', records: [record] })).statusCode, 200);
+  assert.equal(
+    (await cmd({ type: 'attendance.save', records: [{ ...record, groupId: 'urdu/2' }] }))
+      .statusCode,
+    422,
+  );
+  await app.amfStore.mutate((state) => {
+    state.publishedSessions = [structuredClone(original)];
+  });
+  assert.equal(
+    (
+      await cmd(
+        { type: 'attendance.save', records: [{ ...record, studentId: 'student-5' }] },
+        'parent',
+      )
+    ).statusCode,
+    403,
+  );
+  assert.equal(
+    (
+      await cmd(
+        {
+          type: 'attendance.save',
+          records: [{ ...record, studentId: 'student-2', groupId: 'urdu/2', status: 'present' }],
+        },
+        'teacher',
+      )
+    ).statusCode,
+    403,
+  );
+  assert.equal((await get()).attendance.length, 1);
+});
+test('published date and closure govern registers without preventing completed staff corrections', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-27T10:00:00Z') });
+  const original = await session();
+  await app.amfStore.mutate((state) => {
+    state.sessions[0]!.status = 'draft';
+    state.sessions[0]!.date = '2027-01-03';
+    state.publishedSessions[0]!.date = '2026-12-20';
+  });
+  const record: Attendance = {
+    id: 'historical-register',
+    sessionId: original.id,
+    groupId: 'urdu/1',
+    studentId: 'student-1',
+    status: 'excused',
+    note: '',
+    recordedBy: '',
+  };
+  const save = (actor: string) =>
+    cmd(
+      {
+        type: 'attendance.save',
+        records: [{ ...record, status: actor === 'parent' ? 'excused' : 'present' }],
+      },
+      actor,
+    );
+  assert.equal((await save('parent')).statusCode, 422);
+  for (const status of ['published', 'completed'] as const) {
+    await app.amfStore.mutate((state) => {
+      state.publishedSessions[0]!.status = status;
+    });
+    for (const actor of ['teacher', 'admin']) {
+      const result = await save(actor);
+      assert.equal(result.statusCode, 200, result.body);
+    }
+    assert.equal((await save('parent')).statusCode, 422);
+  }
+  await app.amfStore.mutate((state) => {
+    state.publishedSessions[0]!.status = 'cancelled';
+  });
+  for (const actor of ['teacher', 'admin', 'parent']) {
+    const result = await save(actor);
+    assert.equal(result.statusCode, 422, result.body);
+    assert.match(result.json().error, /cancelled/);
+  }
 });
 test('optimistic schedule version prevents lost updates', async () => {
   const s = await session();

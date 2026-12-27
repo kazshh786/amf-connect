@@ -13,7 +13,11 @@ This is the native Expo / React Native application for Al Mahdi Foundation. It u
 
 An administrator who also teaches can switch to the teacher workspace and keep all-class access. Changing the visible workspace does not grant server permissions. The server applies the signed-in account's permissions to every read and command.
 
-Cancelled Sundays are clearly labelled, with attendance and arrival actions closed. Pull-to-refresh and foreground refresh keep records current; opening a notification also reloads the server data.
+Native staffing uses the published programme whenever one exists, including its date, duties and assignments in both confirmation and arrival modes. Separate draft edits stay in the management portal. A programme with no published snapshot is labelled as a draft, and its cover action explicitly saves draft cover without sending a cover email. An administrator's Teacher or Parent workspace shows only published programmes. Preparation checklist actions continue to use the administrator's working checklist.
+
+Coverage and cover candidates are bound to the originating account, workspace, Sunday, snapshot and staffing mode. Changing that context hides old results immediately, ignores delayed responses and prevents an old selection from being submitted against a different programme. Cover commands carry the matching published or working target and the selected snapshot's version.
+
+Cancelled and completed Sundays are clearly labelled, with availability, arrival and cover actions closed. Cancelled registers are closed; authorised teachers and administrators can still correct historical registers for completed sessions. Pull-to-refresh and foreground refresh keep records current; opening a notification also reloads the server data.
 
 The full programme editor, bulk communications, account management, website content management, and detailed operational setup are in the web portal. The native app shows payment history; online checkout is not configured. Push registration is wired, but this code does not send notifications.
 
@@ -105,7 +109,7 @@ CI=1 EXPO_OFFLINE=1 npm run export --workspaces=false
 
 The export command compiles the application for **both iOS and Android** and writes Metro / Hermes output into ignored `dist/`. It verifies JavaScript platform compilation, not native signing, push delivery, store acceptance, or physical-device behaviour.
 
-The test suite exercises Europe/London date boundaries, invalid date handling, Sunday selection, integer-pence balances, role-specific timetable filtering, allowed app links, secure-session storage replacement and removal, and preserving a previous session when a replacement write fails.
+The test suite exercises Europe/London date boundaries, invalid date handling, published programme selection alongside differing drafts, explicit cover targets and matching versions, stale staffing contexts, closed staffing actions, integer-pence balances, role-specific timetable filtering, allowed app links, secure-session storage replacement and removal, and preserving a previous session when a replacement write fails.
 
 ## Version baseline and references
 

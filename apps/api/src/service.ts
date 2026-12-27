@@ -553,7 +553,9 @@ export function executeCommand(s: State, account: Account, command: Command, dem
     case 'attendance.save': {
       for (const record of command.records) {
         const student = lookup(s.students, record.studentId),
-          session = lookup(s.sessions, record.sessionId);
+          working = lookup(s.sessions, record.sessionId),
+          published = s.publishedSessions.find((x) => x.id === working.id),
+          session = published ?? working;
         ensure(
           student.groupIds.includes(record.groupId) && hasGroup(s, record.groupId),
           422,
@@ -571,12 +573,7 @@ export function executeCommand(s: State, account: Account, command: Command, dem
           403,
           'You cannot mark attendance for this student or group.',
         );
-        if (!isAdmin(actor))
-          ensure(
-            s.publishedSessions.some((x) => x.id === session.id),
-            403,
-            'Session is not published.',
-          );
+        if (!isAdmin(actor)) ensure(published, 403, 'Session is not published.');
         ensure(
           session.items.some((i) => i.groupIds.includes(record.groupId)),
           422,
