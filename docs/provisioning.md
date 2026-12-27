@@ -99,9 +99,27 @@ On 27 December 2026, the operator confirmed entry to the workspace after followi
 
 Together, the operator confirmation, provider state and API responses verify real private access and MFA for the first administrator. Separate teacher and parent logins, their deployed access boundaries, and native-device access still require their own checks. Public signup, invitations and external delivery remain disabled.
 
+## Sunday operations update
+
+The updated Add Staff flow, separate availability and arrival values, and published-programme staffing controls were verified in [PR #6](https://github.com/kazshh786/amf-connect/pull/6). All three jobs in [CI run 52108558576](https://github.com/kazshh786/amf-connect/actions/runs/52108558576) passed: 92 backend/domain/delivery checks, thirteen browser workflows and eight native checks, plus both native exports and the production-container integration. The source head `9e900fc` was merged at `8cda19c`.
+
+The private rollout completed on **27 December 2026 at 12:32:29 UTC**. Both the API and scheduler now run `amf-connect-staging:9e900fc`, image ID `sha256:8b43bd385a4bd78aa93ec55a57be8b76e9792b3dae51ffff4511af7523ee9ef8`, built from that verified source on the VPS. The previous `4e323c5` containers are retained stopped under names ending in `-before-9e900fc` for rollback.
+
+The protected environment file's hash was unchanged. Post-update checks returned readiness HTTP 200, unauthenticated bootstrap HTTP 401 and portal HTTP 200. The API still publishes only `127.0.0.1:5100`; the HTTPS origin, HSTS, HTTPS upgrade CSP directive, production mode, required administrator MFA and disabled loopback-preview setting are preserved. Live delivery and invitations remain disabled. This update made no schema migration, public-site, DNS or KSOS change and did not publish the draft programme.
+
+## Backup and recovery status
+
+The Supabase dashboard showed a managed physical backup from **27 December 2026 at 08:30:22 UTC**. It predates the application migrations and first administrator. No provider restore has been attempted, and the backup listing does not establish recovery of the current authentication state.
+
+The [private recovery workflow](../deploy/staging/recovery.md) passed on **27 December 2026 at 12:38:24 UTC** with exit code zero. A fresh encrypted snapshot was restored into an isolated disposable PostgreSQL 17.12 container, and all eight tables and 31 rows matched the source manifest. Restricted-role access and restored RLS also passed. The matching 17.12 dump and restore tools replaced an older cached 17.10 image that had rejected the source's `pg_attver` attribute option. The helper now enforces a minimum of 17.12 within major 17 for the source, target and client tools.
+
+The final host check found no recovery containers left behind, the API healthy and the scheduler running on `9e900fc`, with only the private loopback port published. A fresh application read confirmed one working draft, no published programmes, eighteen groups, three subjects, one staff profile and no family records. See [verification.md](verification.md#backup-and-recovery-evidence) for the encrypted backup hash, exact image IDs and focused test evidence.
+
+This rehearsal covers the application schema and preserved account UUID links. Supabase Auth/MFA recovery and off-host recovery remain unverified. The encrypted file and key remain local to the VPS; off-host retention, separate key escrow and an automatic application-backup schedule have not been established.
+
 ## Remaining access and deployment work
 
-1. Verify deployed teacher and parent role boundaries with authorised test accounts and rehearse a backup restore before loading family records. The completed administrator sign-in does not replace these checks.
+1. Verify deployed teacher and parent role boundaries with authorised test accounts, and complete provider/Auth recovery and off-host backup arrangements before loading family records. The completed administrator sign-in and application-schema rehearsal do not replace these checks.
 2. Obtain the staff, pupil and guardian rosters, review teaching eligibility and supervision requirements, and allocate the saved draft programme. Operating times, the contact address and the first Sunday timetable have been supplied and configured.
 3. Complete the original site's brand, content and redirect inventory before any root-domain migration. The exact WordPress document root has been identified, but read access was denied, so asset and content migration remain pending.
 4. Configure the AMF sender and test authorised delivery separately. Native signing, app-store release and physical-device notification checks remain release work. Keep live delivery and invitations disabled until their integration checks are authorised and complete.

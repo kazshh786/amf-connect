@@ -20,3 +20,7 @@ test-results/
 apps/mobile/node_modules/
 apps/mobile/dist/
 artifacts/
+__pycache__/
+*.py[cod]
+*.amfenc
+*.amfenc.*
