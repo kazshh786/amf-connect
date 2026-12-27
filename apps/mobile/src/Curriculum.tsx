@@ -491,7 +491,7 @@ export function Curriculum({
     <>
       {!!(failure || error) && (
         <View style={s.notice}>
-          <Text accessibilityRole="alert" style={s.danger}>
+          <Text accessibilityRole="alert" style={[s.body, s.danger]}>
             {failure || error}
           </Text>
         </View>

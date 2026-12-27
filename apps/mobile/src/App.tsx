@@ -11,6 +11,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -52,7 +53,18 @@ import {
   timetable,
   type StaffingContext,
 } from './selectors';
-import { Badge, Button, Card, Chips, Empty, Field, Sheet, palette, styles as s } from './ui';
+import {
+  Badge,
+  Button,
+  Card,
+  Chips,
+  Empty,
+  Field,
+  Sheet,
+  palette,
+  typography,
+  styles as s,
+} from './ui';
 import { Curriculum, type CurriculumIntent } from './Curriculum';
 
 type Tab = 'Home' | 'Schedule' | 'Learning' | 'Inbox' | 'More';
@@ -115,6 +127,9 @@ export default function App() {
 }
 
 function ConnectApp() {
+  const { fontScale, width } = useWindowDimensions();
+  // Larger system text gives each tab more room and lets the row reflow.
+  const tabMinimumWidth = Math.min(Math.max(56, 56 * fontScale), Math.max(56, width - 16));
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [data, setData] = useState<Bootstrap | null>(null);
   const [tab, setTab] = useState<Tab>('Home');
@@ -1029,7 +1044,7 @@ function ConnectApp() {
             </View>
             {coverageError ? (
               <Card>
-                <Text accessibilityRole="alert" style={s.danger}>
+                <Text accessibilityRole="alert" style={[s.body, s.danger]}>
                   {coverageError}
                 </Text>
               </Card>
@@ -1095,7 +1110,9 @@ function ConnectApp() {
                     style={a.listItem}
                   >
                     <View style={[a.checkbox, task.done && a.checkboxDone]}>
-                      <Text style={s.white}>{task.done ? '✓' : ''}</Text>
+                      <Text accessible={false} allowFontScaling={false} style={[s.body, s.white]}>
+                        {task.done ? '✓' : ''}
+                      </Text>
                     </View>
                     <View style={s.grow}>
                       <Text style={s.body}>{task.title}</Text>
@@ -1753,7 +1770,7 @@ function ConnectApp() {
             ) : null}
             {!!error && (
               <View accessibilityRole="alert" style={s.notice}>
-                <Text style={s.danger}>{error}</Text>
+                <Text style={[s.body, s.danger]}>{error}</Text>
                 <Button label="Try connection again" secondary onPress={() => void connect()} />
               </View>
             )}
@@ -1768,7 +1785,7 @@ function ConnectApp() {
     <SafeAreaView style={s.safe} edges={['top', 'left', 'right']}>
       <StatusBar style="dark" />
       <View style={a.header}>
-        <View>
+        <View style={a.brandBlock}>
           <Text style={a.brand}>AMF Connect</Text>
           <Text style={s.eyebrow}>Al Mahdi Foundation</Text>
         </View>
@@ -1783,7 +1800,7 @@ function ConnectApp() {
       </View>
       {data.demo && (
         <View style={a.demo}>
-          <Text style={a.demoText}>DEVELOPMENT PREVIEW · FICTIONAL DATA</Text>
+          <Text style={a.demoText}>Development preview · Fictional data</Text>
         </View>
       )}
       <ScrollView
@@ -1799,7 +1816,7 @@ function ConnectApp() {
       >
         {!!error && (
           <Pressable accessibilityRole="alert" onPress={() => setError('')} style={s.notice}>
-            <Text style={s.danger}>{error}</Text>
+            <Text style={[s.body, s.danger]}>{error}</Text>
             <Text style={s.muted}>Tap to dismiss.</Text>
           </Pressable>
         )}
@@ -1823,7 +1840,7 @@ function ConnectApp() {
                 : More()}
       </ScrollView>
       <SafeAreaView edges={['bottom']} style={a.tabBar}>
-        <View style={s.row}>
+        <View style={a.tabRow}>
           {tabs.map(({ tab: value, symbol }) => (
             <Pressable
               accessibilityRole="tab"
@@ -1835,9 +1852,15 @@ function ConnectApp() {
               }
               key={value}
               onPress={() => setTab(value)}
-              style={a.tab}
+              style={[a.tab, { minWidth: tabMinimumWidth }]}
             >
-              <Text style={[a.tabIcon, tab === value && { color: palette.green }]}>{symbol}</Text>
+              <Text
+                accessible={false}
+                allowFontScaling={false}
+                style={[a.tabIcon, tab === value && { color: palette.green }]}
+              >
+                {symbol}
+              </Text>
               <Text
                 style={[a.tabLabel, tab === value && { color: palette.green, fontWeight: '700' }]}
               >
@@ -1879,7 +1902,7 @@ function ConnectApp() {
       >
         {!!error && (
           <View accessibilityRole="alert" style={s.notice}>
-            <Text style={s.danger}>{error}</Text>
+            <Text style={[s.body, s.danger]}>{error}</Text>
           </View>
         )}
         {sheet === 'workspaces' && (
@@ -2088,7 +2111,7 @@ function ConnectApp() {
                   <View
                     style={[a.checkbox, threadParticipants.includes(account.id) && a.checkboxDone]}
                   >
-                    <Text style={s.white}>
+                    <Text accessible={false} allowFontScaling={false} style={[s.body, s.white]}>
                       {threadParticipants.includes(account.id) ? '✓' : ''}
                     </Text>
                   </View>
@@ -2173,7 +2196,7 @@ function ConnectApp() {
                 : 'This saves cover to the draft. Publish the programme to share it with staff.'}
             </Text>
             {activeCover.error ? (
-              <Text accessibilityRole="alert" style={s.danger}>
+              <Text accessibilityRole="alert" style={[s.body, s.danger]}>
                 {activeCover.error}
               </Text>
             ) : activeCover.candidates === null ? (
@@ -2217,45 +2240,53 @@ const a = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 15,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 12,
     backgroundColor: palette.white,
     borderBottomWidth: 1,
     borderBottomColor: palette.line,
   },
+  brandBlock: { flexBasis: 180, flexGrow: 1, flexShrink: 1, minWidth: 0, gap: 2 },
   brand: {
-    fontSize: 20,
-    fontWeight: '700',
+    ...typography.titleLarge,
     color: palette.green,
-    letterSpacing: -0.6,
+    flexShrink: 1,
   },
   workspace: {
-    minHeight: 44,
+    minHeight: 48,
     paddingHorizontal: 14,
+    paddingVertical: 10,
     borderRadius: 24,
     backgroundColor: '#edf2eb',
     justifyContent: 'center',
+    maxWidth: '100%',
+    flexShrink: 1,
   },
   workspaceText: {
+    ...typography.labelLarge,
     textTransform: 'capitalize',
     color: palette.green,
-    fontSize: 12,
-    fontWeight: '700',
+    flexShrink: 1,
   },
   demo: {
     paddingVertical: 6,
+    paddingHorizontal: 20,
     backgroundColor: '#f3e8d0',
     alignItems: 'center',
   },
   demoText: {
+    ...typography.labelMedium,
     color: '#74521d',
-    fontSize: 9,
-    fontWeight: '700',
-    letterSpacing: 1,
+    textAlign: 'center',
+    flexShrink: 1,
   },
   loginMark: {
-    width: 70,
-    height: 70,
+    minWidth: 70,
+    minHeight: 70,
+    padding: 16,
+    alignSelf: 'flex-start',
     borderRadius: 20,
     backgroundColor: palette.green,
     alignItems: 'center',
@@ -2263,10 +2294,8 @@ const a = StyleSheet.create({
     marginBottom: 20,
   },
   markText: {
-    fontSize: 20,
+    ...typography.titleLarge,
     color: palette.brass,
-    fontWeight: '700',
-    letterSpacing: 1,
   },
   listItem: {
     flexDirection: 'row',
@@ -2277,8 +2306,8 @@ const a = StyleSheet.create({
     borderTopColor: palette.line,
   },
   checkbox: {
-    width: 25,
-    height: 25,
+    width: 28,
+    height: 28,
     borderRadius: 7,
     borderWidth: 1,
     borderColor: '#aebfaf',
@@ -2287,7 +2316,8 @@ const a = StyleSheet.create({
   },
   checkboxDone: { backgroundColor: palette.green, borderColor: palette.green },
   timeBlock: {
-    width: 64,
+    minWidth: 72,
+    paddingRight: 12,
     paddingVertical: 10,
     borderRightWidth: 3,
     borderRightColor: palette.brass,
@@ -2304,20 +2334,29 @@ const a = StyleSheet.create({
     borderTopColor: palette.line,
     paddingHorizontal: 8,
   },
+  tabRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'stretch' },
   tab: {
-    flex: 1,
+    flexGrow: 1,
+    flexBasis: 0,
     alignItems: 'center',
     paddingVertical: 10,
+    paddingHorizontal: 4,
     minHeight: 60,
     gap: 4,
   },
   tabIcon: {
-    fontSize: 21,
-    lineHeight: 24,
-    color: '#87968d',
+    fontSize: 22,
+    lineHeight: 28,
+    color: palette.muted,
     fontWeight: '500',
   },
-  tabLabel: { fontSize: 10, color: palette.muted },
+  tabLabel: {
+    ...typography.labelMedium,
+    color: palette.muted,
+    textAlign: 'center',
+    flexShrink: 1,
+    maxWidth: '100%',
+  },
   dot: {
     width: 7,
     height: 7,

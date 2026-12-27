@@ -51,6 +51,14 @@ jobs:
             test-results/**/curriculum-mobile.png
           if-no-files-found: ignore
           retention-days: 7
+      - name: Save typography accessibility review screenshots
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: typography-ui-review
+          path: test-results/**/typography-*.png
+          if-no-files-found: ignore
+          retention-days: 7
   native:
     runs-on: ubuntu-latest
     timeout-minutes: 15
