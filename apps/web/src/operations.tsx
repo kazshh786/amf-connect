@@ -1,6 +1,7 @@
 import { AbsenceForm } from './modules';
 import { StaffAccountForm } from './Accounts';
 import { downloadCalendar } from './calendar';
+import SundayCalendar from './SundayCalendar';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
@@ -906,36 +907,44 @@ export function Schedule(p: ViewProps) {
                 ) : undefined
               }
             >
-              <Agenda
-                session={s}
-                edit={!closed}
-                onEdit={(item) => p.open('Edit activity', <ActivityForm p={p} item={item} />)}
-                onRemove={(item) =>
-                  p.open(
-                    'Remove activity',
-                    <Confirm
-                      message={`Remove “${item.title}” and its staffing slots from this programme?`}
-                      label="Remove activity"
-                      onCancel={p.close}
-                      onConfirm={async () => {
-                        if (
-                          await p.commit(
-                            {
-                              type: 'session.save',
-                              session: {
-                                ...s,
-                                status: 'draft',
-                                items: s.items.filter((i) => i.id !== item.id),
-                              },
-                              expectedVersion: s.version,
-                            },
-                            'Activity removed.',
-                          )
+              <SundayCalendar
+                p={p}
+                date={s.date}
+                mode="working"
+                onEdit={
+                  !closed
+                    ? (item) => p.open('Edit activity', <ActivityForm p={p} item={item} />)
+                    : undefined
+                }
+                onRemove={
+                  closed
+                    ? undefined
+                    : (item) =>
+                        p.open(
+                          'Remove activity',
+                          <Confirm
+                            message={`Remove “${item.title}” and its staffing slots from this programme?`}
+                            label="Remove activity"
+                            onCancel={p.close}
+                            onConfirm={async () => {
+                              if (
+                                await p.commit(
+                                  {
+                                    type: 'session.save',
+                                    session: {
+                                      ...s,
+                                      status: 'draft',
+                                      items: s.items.filter((i) => i.id !== item.id),
+                                    },
+                                    expectedVersion: s.version,
+                                  },
+                                  'Activity removed.',
+                                )
+                              )
+                                p.close();
+                            }}
+                          />,
                         )
-                          p.close();
-                      }}
-                    />,
-                  )
                 }
               />
             </Panel>

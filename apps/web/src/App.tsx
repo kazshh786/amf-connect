@@ -1,8 +1,9 @@
 import Mfa from './Mfa';
 import Accounts from './Accounts';
 import Curriculum, { SessionLessonPlans } from './Curriculum';
+import SundayCalendar, { StaffCalendarPanel } from './SundayCalendar';
+import { calendarProgrammes, sundayForDate } from './sunday-calendar-model';
 import { SignInForm, PasswordSetup } from './AuthForms';
-import { downloadCalendar } from './calendar';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
@@ -39,19 +40,16 @@ import {
   Wallet,
   X,
   RefreshCw,
-  Download,
   UserCog,
+  PanelRight,
 } from 'lucide-react';
 import {
-  Agenda,
   Badge,
   Button,
   Empty,
   Heading,
   Modal,
   Panel,
-  SessionSelect,
-  dateText,
   display,
   initials,
   today,
@@ -72,6 +70,68 @@ import {
 } from './modules';
 const API_BASE = import.meta.env.VITE_API_BASE_URL || '';
 const anonymousClient = new AmfClient(API_BASE);
+
+/** Only a presentation preference is stored; timetable content stays in the authenticated API. */
+function useCalendarDock(accountId: string | undefined, role: Role) {
+  const [wide, setWide] = useState(() => window.matchMedia('(min-width: 80rem)').matches);
+  const [preference, setPreference] = useState<{ key: string; collapsed: boolean } | null>(null);
+  const [drawer, setDrawer] = useState<{ key: string; open: boolean } | null>(null);
+  const key = `amf:sunday-calendar:collapsed:${accountId || ''}:${role}`;
+  let savedCollapsed = false;
+  try {
+    savedCollapsed = localStorage.getItem(key) === 'true';
+  } catch {
+    // The calendar still works when browser storage is unavailable.
+  }
+  const collapsed = preference?.key === key ? preference.collapsed : savedCollapsed;
+  useEffect(() => {
+    const query = window.matchMedia('(min-width: 80rem)');
+    const update = () => {
+      setWide(query.matches);
+      setDrawer(null);
+    };
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+  const expanded =
+    !!accountId && role !== 'parent' && (wide ? !collapsed : drawer?.key === key && drawer.open);
+  const setExpanded = (open: boolean) => {
+    if (wide) {
+      setPreference({ key, collapsed: !open });
+      try {
+        localStorage.setItem(key, String(!open));
+      } catch {
+        // Keep the preference for this visit even if storage is blocked.
+      }
+    } else setDrawer({ key, open });
+  };
+  return { wide, expanded: !!expanded, setExpanded };
+}
+
+function TimetablePage(p: ViewProps) {
+  const programmes = calendarProgrammes(p.data, p.role);
+  const [date, setDate] = useState(() => p.session?.date || sundayForDate(today()));
+  useEffect(() => {
+    if (p.session?.date) setDate(p.session.date);
+  }, [p.session?.id, p.session?.date]);
+  const session = programmes.find((programme) => programme.date === date) || null;
+  const calendarProps = { ...p, session };
+  const changeDate = (next: string) => {
+    setDate(next);
+    const selected = programmes.find((programme) => programme.date === next);
+    if (selected) p.setSessionId(selected.id);
+  };
+  return (
+    <>
+      <Heading
+        title={p.role === 'teacher' ? 'Your Sunday timetable' : 'The family calendar'}
+        description="Your Sunday at a glance. Browse another week or open an activity for the details."
+      />
+      <SundayCalendar p={calendarProps} date={date} onDateChange={changeDate} />
+      <SessionLessonPlans {...calendarProps} />
+    </>
+  );
+}
 function Mark({ small = false }: { small?: boolean }) {
   return (
     <span className={`brand-mark ${small ? 'small' : ''}`} aria-hidden="true">
@@ -158,11 +218,21 @@ function AuthenticatedApp({ config }: { config: AppConfig }) {
     title: string;
     body: React.ReactNode;
     description?: string;
+    isCurrent?: (data: Bootstrap, role: Role) => boolean;
   } | null>(null);
   const [menu, setMenu] = useState(false);
   const [liveError, setLiveError] = useState('');
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const calendarDock = useCalendarDock(data?.actor.id, role);
+  useEffect(() => {
+    if (data && modal?.isCurrent && !modal.isCurrent(data, role)) {
+      setModal((current) => (current === modal ? null : current));
+      setToast(
+        'The timetable or lesson plan changed. Open the activity again to see the latest details.',
+      );
+    }
+  }, [data, role, modal]);
   const latestRefresh = useRef(0);
   const tokenRef = useRef('');
   const generation = useRef(0);
@@ -536,6 +606,7 @@ function AuthenticatedApp({ config }: { config: AppConfig }) {
           ];
   const navigate = (next: string) => {
     if (nav.some((n) => n.label === next)) {
+      if (!calendarDock.wide) calendarDock.setExpanded(false);
       if (next === 'Curriculum') setCurriculumIntent(null);
       setView(next);
       setMenu(false);
@@ -565,14 +636,16 @@ function AuthenticatedApp({ config }: { config: AppConfig }) {
     busy,
     actionError: error,
     clearActionError: () => setError(''),
-    open: (title, body, description) => {
+    open: (title, body, description, isCurrent) => {
+      if (!calendarDock.wide) calendarDock.setExpanded(false);
       setError('');
-      setModal({ key: Date.now(), title, body, description });
+      setModal({ key: Date.now(), title, body, description, isCurrent });
     },
     close: () => setModal(null),
     navigate,
     openCurriculum: (intent) => {
       if (role === 'parent') return;
+      if (!calendarDock.wide) calendarDock.setExpanded(false);
       setCurriculumIntent({ key: Date.now(), value: intent });
       setView('Curriculum');
       setMenu(false);
@@ -611,47 +684,8 @@ function AuthenticatedApp({ config }: { config: AppConfig }) {
   else if (view === 'Reports') content = <Reports {...props} />;
   else if (view === 'Settings') content = <Settings {...props} />;
   else if (view === 'Accounts') content = <Accounts {...props} />;
-  else if (view === 'Calendar' || view === 'My timetable') {
-    const me = data.staff.find((s) => s.userId === data.actor.id);
-    const items =
-      role === 'teacher'
-        ? props.session?.items.filter(
-            (i) =>
-              data.actor.allClasses ||
-              i.visibility === 'staff' ||
-              i.slots.some((s) => s.staffId === me?.id),
-          )
-        : props.session?.items;
-    content = (
-      <>
-        <Heading
-          title={role === 'teacher' ? 'Your Sunday timetable' : 'The family calendar'}
-          description="Published programmes and the activities that matter to you."
-          actions={
-            <>
-              <SessionSelect {...props} />
-              {props.session && (
-                <Button
-                  small
-                  disabled={!items?.length}
-                  onClick={() => downloadCalendar(props.session!, items)}
-                >
-                  <Download size={15} /> Export calendar
-                </Button>
-              )}
-            </>
-          }
-        />
-        <Panel
-          title={props.session?.title || 'Sunday programme'}
-          description={props.session ? dateText(props.session.date) : undefined}
-        >
-          <Agenda session={props.session} items={items} />
-        </Panel>
-        <SessionLessonPlans {...props} />
-      </>
-    );
-  }
+  else if (view === 'Calendar' || view === 'My timetable')
+    content = <TimetablePage key={data.actor.id + ':' + role} {...props} />;
   const noticeCount = data.announcements.filter(
     (a) =>
       a.status === 'published' &&
@@ -659,7 +693,9 @@ function AuthenticatedApp({ config }: { config: AppConfig }) {
       !a.acknowledgedBy.includes(data.actor.id),
   ).length;
   return (
-    <div className="app-shell">
+    <div
+      className={`app-shell ${role !== 'parent' ? `has-calendar ${calendarDock.expanded ? 'calendar-expanded' : 'calendar-collapsed'}` : ''}`}
+    >
       <a href="#main-content" className="skip-link">
         Skip to content
       </a>
@@ -752,7 +788,10 @@ function AuthenticatedApp({ config }: { config: AppConfig }) {
               className="menu-toggle"
               variant="ghost"
               aria-label="Open navigation"
-              onClick={() => setMenu(true)}
+              onClick={() => {
+                if (!calendarDock.wide) calendarDock.setExpanded(false);
+                setMenu(true);
+              }}
             >
               <Menu size={22} />
             </Button>
@@ -761,6 +800,23 @@ function AuthenticatedApp({ config }: { config: AppConfig }) {
             </span>
           </div>
           <div className="topbar-right">
+            {role !== 'parent' && (
+              <Button
+                small
+                className="calendar-toggle"
+                aria-label={
+                  calendarDock.expanded ? 'Close Sunday calendar' : 'Open Sunday calendar'
+                }
+                aria-expanded={calendarDock.expanded}
+                aria-controls="sunday-calendar-panel"
+                onClick={() => {
+                  setMenu(false);
+                  calendarDock.setExpanded(!calendarDock.expanded);
+                }}
+              >
+                <PanelRight size={17} /> <span>Sunday calendar</span>
+              </Button>
+            )}
             <div className={`live-sync ${liveError ? 'stale' : ''}`}>
               <span
                 title={
@@ -848,6 +904,14 @@ function AuthenticatedApp({ config }: { config: AppConfig }) {
           <span>With care, for our community.</span>
         </footer>
       </div>
+      {role !== 'parent' && (
+        <StaffCalendarPanel
+          key={data.actor.id + ':' + role}
+          p={props}
+          expanded={calendarDock.expanded}
+          onExpandedChange={calendarDock.setExpanded}
+        />
+      )}
       {modal && (
         <Modal
           key={modal.key}

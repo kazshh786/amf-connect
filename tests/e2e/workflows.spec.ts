@@ -286,11 +286,13 @@ test('published staffing and cover stay separate from a pending schedule draft',
   await expect(
     page.locator('.agenda').getByRole('heading', { name: 'Published Urdu lesson', exact: true }),
   ).toBeVisible();
-  await expect(page.getByText('Published staff briefing', { exact: true })).toBeVisible();
+  await expect(
+    page.locator('main').getByText('Published staff briefing', { exact: true }),
+  ).toBeVisible();
   await expect(page.getByText('Draft staff briefing', { exact: true })).toHaveCount(0);
   await nav(page, 'My timetable');
   await expect(
-    page.locator('.agenda').getByRole('heading', { name: 'Published Urdu lesson', exact: true }),
+    page.locator('main .sunday-calendar').getByRole('button', { name: /^Published Urdu lesson, / }),
   ).toBeVisible();
   await expect(page.getByText('Draft Jashan proposal', { exact: true })).toHaveCount(0);
   await page.getByLabel('Workspace', { exact: true }).selectOption('admin');
@@ -420,7 +422,7 @@ test('a flexible Jashan programme publishes, exports and cancels with a draft no
   await page.getByRole('button', { name: 'Publish programme', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('published');
   const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: /calendar/i }).click();
+  await page.locator('main').getByRole('button', { name: 'Export calendar', exact: true }).click();
   expect((await download).suggestedFilename()).toMatch(/\.ics$/);
   const published = await state(request, 'parent');
   expect(

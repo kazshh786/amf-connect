@@ -56,7 +56,12 @@ export interface ViewProps {
   busy: boolean;
   actionError?: string;
   clearActionError?: () => void;
-  open: (title: string, body: React.ReactNode, description?: string) => void;
+  open: (
+    title: string,
+    body: React.ReactNode,
+    description?: string,
+    isCurrent?: (data: Bootstrap, role: Role) => boolean,
+  ) => void;
   close: () => void;
   navigate: (view: string) => void;
   openCurriculum?: (intent: PlanNavigation) => void;
