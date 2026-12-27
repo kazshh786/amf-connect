@@ -283,11 +283,15 @@ test('published staffing and cover stay separate from a pending schedule draft',
   await expect(
     page.getByRole('heading', { name: 'Will you be joining us?', exact: true }),
   ).toBeVisible();
-  await expect(page.getByText('Published Urdu lesson', { exact: true })).toBeVisible();
+  await expect(
+    page.locator('.agenda').getByRole('heading', { name: 'Published Urdu lesson', exact: true }),
+  ).toBeVisible();
   await expect(page.getByText('Published staff briefing', { exact: true })).toBeVisible();
   await expect(page.getByText('Draft staff briefing', { exact: true })).toHaveCount(0);
   await nav(page, 'My timetable');
-  await expect(page.getByText('Published Urdu lesson', { exact: true })).toBeVisible();
+  await expect(
+    page.locator('.agenda').getByRole('heading', { name: 'Published Urdu lesson', exact: true }),
+  ).toBeVisible();
   await expect(page.getByText('Draft Jashan proposal', { exact: true })).toHaveCount(0);
   await page.getByLabel('Workspace', { exact: true }).selectOption('admin');
   await nav(page, 'Schedule');

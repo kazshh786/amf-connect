@@ -40,12 +40,13 @@ async function identity(page: Page, id: string) {
   if (id === 'admin') await page.getByLabel('Workspace', { exact: true }).selectOption('admin');
 }
 async function nav(page: Page, name: string) {
-  const button = page
-    .getByRole('navigation', { name: 'Workspace navigation' })
-    .getByRole('button', { name, exact: true });
-  if (!(await button.isVisible()))
-    await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
-  await button.click();
+  const navigation = page.getByRole('navigation', { name: 'Workspace navigation' });
+  // Bootstrap is asynchronous. Wait for the workspace before deciding whether
+  // the responsive menu needs opening; absence during loading is not a mobile menu.
+  await expect(navigation).toBeAttached();
+  const openNavigation = page.getByRole('button', { name: 'Open navigation', exact: true });
+  if (await openNavigation.isVisible()) await openNavigation.click();
+  await navigation.getByRole('button', { name, exact: true }).click();
 }
 function input(overrides: Partial<LessonPlanInput> = {}): LessonPlanInput {
   const lesson = lessonsForGroup(A1)[0]!;
@@ -84,8 +85,8 @@ test('teacher previews an annual plan with two periods and holiday exclusions wi
   await page.goto('/app');
   await identity(page, 'teacher');
   await nav(page, 'Curriculum');
-  await page.getByLabel('Planning class', { exact: true }).selectOption(A1);
-  await page.getByLabel('Academic year', { exact: true }).selectOption(year);
+  await page.getByRole('combobox', { name: 'Planning class', exact: true }).selectOption(A1);
+  await page.getByRole('combobox', { name: /^Academic year\b/ }).selectOption(year);
   await page.getByRole('button', { name: 'Plan the year', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('First planned Sunday').fill(start);
@@ -125,11 +126,13 @@ test('private notes and files support teaching completion, class isolation and p
   await page.goto('/app');
   await identity(page, 'teacher');
   await nav(page, 'Curriculum');
-  await page.getByLabel('Planning class', { exact: true }).selectOption(A1);
-  await page.getByLabel('Academic year', { exact: true }).selectOption(year);
+  await page.getByRole('combobox', { name: 'Planning class', exact: true }).selectOption(A1);
+  await page.getByRole('combobox', { name: /^Academic year\b/ }).selectOption(year);
   await page.getByRole('button', { name: 'New lesson plan', exact: true }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByLabel('Curriculum topic').selectOption(lessonsForGroup(A1)[0]!.id);
+  await dialog
+    .getByRole('combobox', { name: 'Curriculum topic', exact: true })
+    .selectOption(lessonsForGroup(A1)[0]!.id);
   await dialog.getByLabel('Lesson title').fill(title);
   await dialog.getByLabel('Learning objectives').fill('Explain one example of care for creation.');
   await dialog
@@ -246,9 +249,9 @@ test('administrator timetable opens an assigned class plan and a concurrent edit
   await dialog.getByRole('button', { name: 'Reload latest plan', exact: true }).click();
   await expect(dialog.getByLabel('Cover teacher notes')).toHaveValue('Updated by another teacher.');
   await dialog.getByRole('button', { name: 'Close dialog', exact: true }).click();
-  await expect(page.getByLabel('Planning class', { exact: true })).toHaveValue(A1);
-  await page.getByLabel('Planning class', { exact: true }).selectOption(A2);
-  await expect(page.getByLabel('Planning class', { exact: true })).toHaveValue(A2);
+  await expect(page.getByRole('combobox', { name: 'Planning class', exact: true })).toHaveValue(A1);
+  await page.getByRole('combobox', { name: 'Planning class', exact: true }).selectOption(A2);
+  await expect(page.getByRole('combobox', { name: 'Planning class', exact: true })).toHaveValue(A2);
 });
 
 test('catalogue links and planning controls remain usable on desktop and a narrow phone', async ({
@@ -259,7 +262,7 @@ test('catalogue links and planning controls remain usable on desktop and a narro
   await page.goto('/app');
   await identity(page, 'teacher');
   await nav(page, 'Curriculum');
-  await page.getByLabel('Planning class', { exact: true }).selectOption(A1);
+  await page.getByRole('combobox', { name: 'Planning class', exact: true }).selectOption(A1);
   await page.getByRole('button', { name: 'Curriculum catalogue', exact: true }).click();
   await expect(page.locator('.curriculum-module-card')).toHaveCount(8);
   const first = lessonsForGroup(A1)[0]!;
