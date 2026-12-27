@@ -1,0 +1,12 @@
+{
+  "name": "amf-connect",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22 <25"
+  },
+  "packageManager": "pnpm@11.13.1",
+  "scripts": {
+    "test": "node --test packages/domain/*.test.mjs"
+  }
+}
