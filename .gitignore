@@ -1,0 +1,13 @@
+node_modules/
+.env
+.env.*
+!.env.example
+dist/
+coverage/
+*.log
+.DS_Store
+*.pem
+*.key
+*.p12
+*.csv
+*.sql.gz
