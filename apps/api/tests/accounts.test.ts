@@ -1,18 +1,83 @@
-import test, { afterEach } from 'node:test';
+import test, { after, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { buildApp, type AppOptions } from '../src/app.js';
 import { demoState } from '../src/seed.js';
+import { Store } from '../src/store.js';
 import type { IdentityAdmin } from '../src/accounts.js';
 import type { AccountAdmin, Bootstrap, Command } from '../../../packages/contracts/src/index.js';
+import { ensureNotificationSchema } from '../../../packages/notifications/src/index.js';
 const apps: Awaited<ReturnType<typeof buildApp>>[] = [];
+type DatabaseFixture = {
+  store: Store;
+  reset: () => Promise<void>;
+  dispose: () => Promise<void>;
+};
+const databases: DatabaseFixture[] = [];
 const adminSubject = '11111111-1111-4111-8111-111111111111';
 const parentSubject = '22222222-2222-4222-8222-222222222222';
 const newSubject = '33333333-3333-4333-8333-333333333333';
+
+async function databaseFixture(): Promise<DatabaseFixture> {
+  const store = await new Store({ demo: true, databasePath: 'memory://' }).init();
+  await ensureNotificationSchema(store);
+  const tables = (
+    await store.query("SELECT tablename FROM pg_tables WHERE schemaname='amf' ORDER BY tablename")
+  ).rows.map(({ tablename }) => String(tablename));
+  const quoted = (name: string) => '"' + name.replaceAll('"', '""') + '"';
+  const source = (table: string) => `amf.${quoted(table)}`;
+  const snapshot = (table: string) => `pg_temp.${quoted('accounts_baseline_' + table)}`;
+  await store.transaction(async (q) => {
+    for (const table of tables) {
+      await q(
+        `CREATE TEMP TABLE ${quoted('accounts_baseline_' + table)} AS TABLE ${source(table)}`,
+      );
+    }
+  });
+  // Keep WASM alive until this file finishes. Fastify is still rebuilt for every
+  // setup, so provider closures, hooks and rate-limit counters stay independent.
+  const close = store.close.bind(store);
+  const heldClose = mock.method(store, 'close', async () => {});
+  return {
+    store,
+    async reset() {
+      await store.transaction(async (q) => {
+        // Restore every persisted table, including accounts/outbox/tokens which
+        // Store.mutate intentionally does not delete merely by replacing State.
+        await q(`TRUNCATE ${tables.map(source).join(', ')}`);
+        for (const table of tables) {
+          await q(`INSERT INTO ${source(table)} SELECT * FROM ${snapshot(table)}`);
+        }
+      });
+    },
+    async dispose() {
+      heldClose.mock.restore();
+      await close();
+    },
+  };
+}
 async function setup(options: AppOptions = {}) {
-  const app = await buildApp({ demo: true, databasePath: 'memory://', ...options });
-  apps.push(app);
-  return app;
+  // Tests are sequential; one deliberately uses live and demo apps together.
+  // Reuse at most two real SQL engines instead of initializing WASM 12 times,
+  // which can exhaust V8's WASM JIT page allocation on Node 24 CI workers.
+  const index = apps.length;
+  assert.ok(index < 2, 'Account fixtures support at most two simultaneous applications.');
+  const database = (databases[index] ??= await databaseFixture());
+  await database.reset();
+  // Substitute only Store construction/ownership. SQL, transactions and every
+  // route remain real; production source and all test assertions are unchanged.
+  const initialize = mock.method(Store.prototype, 'init', async function (this: Store) {
+    assert.equal(this.options.databasePath, 'memory://');
+    assert.equal(this.options.databaseUrl, undefined);
+    return database.store;
+  });
+  try {
+    const app = await buildApp({ demo: true, databasePath: 'memory://', ...options });
+    apps.push(app);
+    return app;
+  } finally {
+    initialize.mock.restore();
+  }
 }
 async function live(provider?: IdentityAdmin, enabled = false) {
   const app = await setup({
@@ -36,6 +101,10 @@ async function live(provider?: IdentityAdmin, enabled = false) {
 }
 afterEach(async () => {
   await Promise.all(apps.splice(0).map((app) => app.close()));
+});
+after(async () => {
+  for (const database of databases) await database.dispose();
+  mock.reset();
 });
 const headers = (token = 'demo:admin') => ({ authorization: `Bearer ${token}` });
 const draft = (overrides: Partial<AccountAdmin> = {}): AccountAdmin => ({

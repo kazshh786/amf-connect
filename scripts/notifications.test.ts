@@ -122,7 +122,7 @@ test('suppression prevents delivery even for a service message', async (t) => {
   assert.equal(calls, 0);
   assert.equal((await store.query('SELECT status FROM amf.outbox')).rows[0]?.status, 'suppressed');
 });
-test('verified webhook records delivery, handles replay, and rejects altered bytes', async (t) => {
+test('webhook receiver verifies AMF ownership and retains only delivery identifiers', async (t) => {
   const store = await fixture();
   await queue(store);
   const app = Fastify();
@@ -134,36 +134,178 @@ test('verified webhook records delivery, handles replay, and rejects altered byt
     fetcher: async () => new Response(JSON.stringify({ id: 'email_webhook' }), { status: 200 }),
   });
   const secret = 'whsec_' + Buffer.from('unit-test-secret-32-bytes-long-00').toString('base64');
-  await registerDeliveryWebhook(app, store, secret);
+  await registerDeliveryWebhook(app, store, secret, cfg.from);
   await app.ready();
-  const body = JSON.stringify({ type: 'email.delivered', data: { email_id: 'email_webhook' } }),
-    date = new Date(),
-    id = 'event_unit_test';
-  const headers = {
-    'content-type': 'application/json',
-    'svix-id': id,
-    'svix-timestamp': String(Math.floor(date.getTime() / 1000)),
-    'svix-signature': new Webhook(secret).sign(id, date, body),
+  function signedRequest(id: string, event: unknown) {
+    const body = JSON.stringify(event),
+      date = new Date();
+    return {
+      method: 'POST' as const,
+      url: '/webhooks/resend',
+      headers: {
+        'content-type': 'application/json',
+        'svix-id': id,
+        'svix-timestamp': String(Math.floor(date.getTime() / 1000)),
+        'svix-signature': new Webhook(secret).sign(id, date, body),
+      },
+      payload: body,
+    };
+  }
+  const providerEvent = {
+    type: 'email.delivered',
+    created_at: new Date().toISOString(),
+    data: {
+      email_id: 'email_webhook',
+      from: 'AMF Connect <updates@foundation-unit-test.org>',
+      to: ['recipient@foundation-unit-test.org'],
+      subject: 'Private family update',
+      text: 'This extra message content must not be retained.',
+      tags: { purpose: 'madrassa-update' },
+    },
   };
-  assert.equal(
-    (await app.inject({ method: 'POST', url: '/webhooks/resend', headers, payload: body + ' ' }))
-      .statusCode,
-    400,
+  await t.test('webhook signature, replay and payload minimisation', async () => {
+    const request = signedRequest('event_unit_test', providerEvent);
+    assert.equal(
+      (await app.inject({ ...request, payload: request.payload + ' ' })).statusCode,
+      400,
+    );
+    assert.equal((await app.inject(request)).statusCode, 200);
+    assert.equal((await app.inject(request)).statusCode, 200);
+    assert.equal((await store.query('SELECT status FROM amf.outbox')).rows[0]?.status, 'delivered');
+    const events = (await store.query('SELECT payload FROM amf.webhook_events')).rows;
+    assert.equal(events.length, 1);
+    assert.deepEqual(events[0]?.payload, {
+      type: 'email.delivered',
+      data: { email_id: 'email_webhook' },
+    });
+  });
+  await t.test(
+    'webhook ignores unrelated, absent and malformed event senders without saving them',
+    async () => {
+      const fromValues = [
+        'Other application <updates@another-unit-test.org>',
+        'Different mailbox <other@foundation-unit-test.org>',
+        undefined,
+        null,
+        ['updates@foundation-unit-test.org'],
+        'AMF <updates@foundation-unit-test.org>\r\nOther: injected',
+      ];
+      for (const [index, from] of fromValues.entries()) {
+        const result = await app.inject(
+          signedRequest(`ignored-${index}`, {
+            ...providerEvent,
+            type: 'email.complained',
+            data: { ...providerEvent.data, from },
+          }),
+        );
+        assert.equal(result.statusCode, 200);
+        assert.equal(result.json().ignored, true);
+      }
+      // Even using an existing AMF provider ID cannot bypass the sender guard.
+      assert.equal(
+        (await store.query('SELECT status FROM amf.outbox')).rows[0]?.status,
+        'delivered',
+      );
+      assert.equal(
+        (await store.query('SELECT count(*)::int AS count FROM amf.webhook_events')).rows[0]?.count,
+        1,
+      );
+      assert.equal(
+        (await store.query('SELECT count(*)::int AS count FROM amf.email_suppressions')).rows[0]
+          ?.count,
+        0,
+      );
+    },
   );
-  assert.equal(
-    (await app.inject({ method: 'POST', url: '/webhooks/resend', headers, payload: body }))
-      .statusCode,
-    200,
+  await t.test(
+    'webhook fails closed when its signing or sender configuration is absent or invalid',
+    async () => {
+      for (const configuration of [
+        { secret: undefined, sender: cfg.from },
+        { secret, sender: undefined },
+        { secret, sender: '' },
+        { secret, sender: 'invalid-sender' },
+      ]) {
+        const unconfigured = Fastify();
+        try {
+          await registerDeliveryWebhook(
+            unconfigured,
+            store,
+            configuration.secret,
+            configuration.sender,
+          );
+          await unconfigured.ready();
+          const result = await unconfigured.inject(
+            signedRequest('unconfigured-event', providerEvent),
+          );
+          assert.equal(result.statusCode, 503);
+        } finally {
+          await unconfigured.close();
+        }
+      }
+      assert.equal(
+        (await store.query('SELECT count(*)::int AS count FROM amf.webhook_events')).rows[0]?.count,
+        1,
+      );
+    },
   );
-  assert.equal(
-    (await app.inject({ method: 'POST', url: '/webhooks/resend', headers, payload: body }))
-      .statusCode,
-    200,
-  );
-  assert.equal((await store.query('SELECT status FROM amf.outbox')).rows[0]?.status, 'delivered');
-  assert.equal(
-    (await store.query('SELECT count(*)::int AS count FROM amf.webhook_events')).rows[0]?.count,
-    1,
+  await t.test(
+    'webhook arriving before the send response reconciles after the provider ID is saved',
+    async () => {
+      await store.mutate((state) => {
+        const account = state.accounts.find((value) => value.id === 'admin')!;
+        queueServiceUpdate(
+          state,
+          account,
+          'webhook-race',
+          'Sunday update',
+          'Open the programme.',
+          new Date(),
+          false,
+        );
+      });
+      let sendRequests = 0;
+      await processOutbox(store, cfg, {
+        fetcher: async () => {
+          sendRequests++;
+          const result = await app.inject(
+            signedRequest('early-amf-event', {
+              ...providerEvent,
+              data: {
+                ...providerEvent.data,
+                from: 'UPDATES@FOUNDATION-UNIT-TEST.ORG',
+                email_id: 'early_provider_id',
+              },
+            }),
+          );
+          assert.equal(result.statusCode, 200);
+          const early = (
+            await store.query(
+              "SELECT processed_at,payload FROM amf.webhook_events WHERE id='early-amf-event'",
+            )
+          ).rows[0]!;
+          assert.equal(early.processed_at, null);
+          assert.deepEqual(early.payload, {
+            type: 'email.delivered',
+            data: { email_id: 'early_provider_id' },
+          });
+          return new Response(JSON.stringify({ id: 'early_provider_id' }), { status: 200 });
+        },
+      });
+      assert.equal(sendRequests, 1);
+      assert.equal(
+        (await store.query("SELECT status FROM amf.outbox WHERE provider_id='early_provider_id'"))
+          .rows[0]?.status,
+        'delivered',
+      );
+      assert.ok(
+        (
+          await store.query(
+            "SELECT processed_at FROM amf.webhook_events WHERE id='early-amf-event'",
+          )
+        ).rows[0]?.processed_at,
+      );
+    },
   );
 });
 test('London date and reminders survive DST and repeated scheduler runs', async (t) => {
