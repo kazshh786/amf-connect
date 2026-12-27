@@ -680,20 +680,19 @@ export function StaffCalendarPanel({
     railToggleRequested.current = true;
     onExpandedChange(next);
   };
+  const dismissDrawer = () => {
+    // Close while the dialog is still connected so the browser can restore its launcher focus.
+    drawer.current?.close();
+    onExpandedChange(false);
+  };
   const contextual: ViewProps = {
     ...p,
     open: (...args) => {
-      if (!desktop) {
-        drawer.current?.close();
-        onExpandedChange(false);
-      }
+      if (!desktop) dismissDrawer();
       p.open(...args);
     },
     openCurriculum: (intent) => {
-      if (!desktop) {
-        drawer.current?.close();
-        onExpandedChange(false);
-      }
+      if (!desktop) dismissDrawer();
       if (p.openCurriculum) p.openCurriculum(intent);
       else p.navigate('Curriculum');
     },
@@ -708,7 +707,7 @@ export function StaffCalendarPanel({
         aria-labelledby="sunday-calendar-drawer-title"
         onCancel={(event) => {
           event.preventDefault();
-          onExpandedChange(false);
+          dismissDrawer();
         }}
       >
         <header className="sunday-rail-heading">
@@ -716,11 +715,7 @@ export function StaffCalendarPanel({
             <CalendarDays size={21} aria-hidden="true" />
             <h2 id="sunday-calendar-drawer-title">Sunday calendar</h2>
           </div>
-          <Button
-            variant="ghost"
-            aria-label="Close calendar panel"
-            onClick={() => onExpandedChange(false)}
-          >
+          <Button variant="ghost" aria-label="Close calendar panel" onClick={dismissDrawer}>
             <X size={20} aria-hidden="true" />
           </Button>
         </header>

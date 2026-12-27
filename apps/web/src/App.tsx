@@ -264,6 +264,7 @@ function AuthenticatedApp({ config }: { config: AppConfig }) {
     setToken(credential);
   };
   const switchDemo = (id: string) => {
+    if (id === demoId) return;
     generation.current += 1;
     tokenRef.current = `demo:${id}`;
     clearWorkspace();
