@@ -45,13 +45,26 @@ Only reference data was initialized: three subjects, four Urdu groups, four Arab
 
 The API URL and modern publishable key have been placed in an ignored local `.env` with mode `0600`. It contains no database credential or server Auth secret. Live delivery and invitations remain disabled. Credentials are not committed to this repository.
 
+## Authentication and connection configuration
+
+The AMF dashboard is accessible and the following settings were saved and checked on 27 December 2026:
+
+- Default site URL: `https://connect.almahdifoundation.org.uk/app`.
+- Allowed redirects: `https://connect.almahdifoundation.org.uk/app?invite=1` and `https://connect.almahdifoundation.org.uk/app?reset=1`. No wildcard redirects were added.
+- Public signup is disabled. Anonymous sign-in and manual identity linking remain disabled; email confirmation remains enabled.
+- TOTP authenticator factors are enabled. The provider's limit on unverified AAL1 sessions is enabled. Application administrators must also complete the API's MFA requirement.
+
+The dashboard's actual session-pooler endpoint is `aws-1-eu-west-2.pooler.supabase.com:5432`, database `postgres`. The owner example uses `postgres.qasgliawnpetgdxmevch`; it is not the runtime credential. Choose direct IPv6 or the IPv4 session pooler after inspecting the VPS, and verify the dedicated login over TLS before use. No database password was entered, changed or retrieved.
+
+These settings prepare the intended origin; they do not deploy a website, change DNS, create an administrator or send an invitation.
+
 ## Remaining access and deployment work
 
-1. Sign in to the Supabase dashboard to configure Auth and establish the secure server connection. The connected database tool does not expose Auth settings or runtime credential management.
+1. Establish the secure server connection. Dashboard access and the non-secret Auth settings above are complete; the connected database tool does not expose runtime credential management.
 2. Create a dedicated runtime login that inherits `amf_app`, is neither an owner nor a superuser, and has no `BYPASSRLS`. Put its connection string directly in the AMF server's secret configuration. Keep the migration-owner connection separate. Do not put passwords in migration history, Git, issues or chat.
-3. Copy the provider's actual connection details. Use a session-pooler endpoint if the selected VPS requires IPv4, and use TLS with certificate verification. Do not infer the pooler hostname from the region. See [Supabase's connection guide](https://supabase.com/docs/guides/database/connecting-to-postgres).
-4. Configure the exact portal origin and invite/recovery redirects, keep public signup disabled, and establish the first administrator's verified identity and MFA. The intended origin remains `https://connect.almahdifoundation.org.uk`; DNS has not been changed.
-5. Connect the chosen existing VPS and Cloudflare zone, check available capacity and proxy/port conflicts, then install an isolated AMF service. No hosting connector or SSH deployment connection was available during provisioning. This repository's GitHub workflow verifies builds; it does not deploy them.
+3. Use the confirmed provider connection details above and TLS with certificate verification. The dedicated runtime login still needs to be established and tested. See [Supabase's connection guide](https://supabase.com/docs/guides/database/connecting-to-postgres).
+4. Establish the first administrator's verified identity and MFA. The intended origin and exact invite/recovery redirects are configured, with public signup disabled. DNS has not been changed; add a private staging callback only after its actual access address is known.
+5. Enroll the chosen existing VPS in the now-connected SentinelX account, then inspect its permitted operations, capacity and proxy/port conflicts before installing an isolated AMF service. SentinelX's checked inventory contains no hosts or saved DNS integrations yet. DNS-provider access remains unverified. Keep the initial service bound to host loopback and use a private access route; the example public Nginx vhost is not a private staging gate. This repository's GitHub workflow verifies builds; it does not deploy them.
 6. Install the reminder and delivery schedules as well as the web/API service. The current Compose file starts the web/API container only; the documented systemd workers need the host-side Node runtime or equivalent container scheduling.
 7. Verify the actual runtime login, HTTPS readiness, real sign-in/MFA, role boundaries and a backup restore before loading family records. Configure the AMF email sender and test authorised delivery separately. Native signing and physical-device notification checks remain release work.
 
