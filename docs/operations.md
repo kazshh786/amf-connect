@@ -1,0 +1,88 @@
+# AMF Connect operating runbook
+
+This runbook describes the implemented release. Infrastructure commands should be run against a dedicated AMF environment, never against KSOS. The build has not deployed or changed the existing Al Mahdi Foundation site.
+
+## 1. Environments
+
+Keep development/demo, staging and production separate. Demo is an explicitly selected local mode with fictional records. It has no password-based authorization boundary and must not receive real records. Production fails startup if demo mode is enabled or its database/authentication configuration is missing.
+
+Copy `.env.example` to `.env` for production/staging configuration. Use Node 24. The runtime, migration, bootstrap and worker scripts load this file; shell or container variables override it. Secrets belong in the VPS secret/configuration store, not in Git, browser settings or chat messages.
+
+Use an independent AMF Supabase Auth project and PostgreSQL database. The browser/native client receives only `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`. A server secret must never use a `VITE_` or `EXPO_PUBLIC_` variable. `SUPABASE_SECRET_KEY` is optional and server-only for verified account linking/invitations. Existing KSOS projects are not suitable substitutes.
+
+## 2. Database and runtime role
+
+1. Obtain an AMF-only PostgreSQL connection for the migration owner. Keep TLS enabled using the provider's documented connection parameters.
+2. Set `AMF_MIGRATION_DATABASE_URL` to this connection and run `pnpm db:migrate --apply`. This creates the private schema, delivery tables and indexes. Running the migration again is safe for these additive operations; review future destructive migrations separately.
+3. Run `db/production-role.sql` as the migration owner. It creates the restricted `amf_app` group and server policies. Create a dedicated login using the database administrator's interface and grant it membership in `amf_app`. Do not use a superuser or table owner for the API.
+4. Set runtime `DATABASE_URL` to that dedicated login. The runtime is not permitted to run automatic production migrations. Reapply server-role grants after adding new tables.
+5. Verify a read/write transaction using the runtime role, and verify that anonymous/authenticated public Data API roles cannot read the `amf` schema. The API performs individual account authorization; database policies allow only the server role to access private aggregates.
+
+The current layout stores per-module JSONB aggregates in `amf.entities`, with separate relational tables for account identity, the delivery outbox, devices and webhook processing. It is intended for one Madrassa. Commands use transactional consistency and optimistic schedule versions. A deployment beyond this organisation should review relational normalization and capacity before adding tenants.
+
+## 3. First administrator and family onboarding
+
+Create the first administrator in AMF Supabase Auth using its administrator interface. Then map that verified identity to AMF:
+
+```sh
+pnpm db:bootstrap --auth-subject VERIFIED_SUPABASE_USER_UUID --name 'Administrator name' --email 'administrator@your-domain.org' --roles admin,teacher --all-classes
+```
+
+Use the actual verified account UUID and matching email. The CLI is an infrastructure bootstrap tool, not a public signup route. Sign in through the web portal and complete authenticator enrolment. Production administrators require a verified MFA session by default.
+
+Use the Accounts section to prepare parent/teacher memberships, set appropriate roles and teaching groups, and activate/deactivate access. A membership can be prepared before linking an authentication identity. Deactivated accounts cannot use existing access tokens to call AMF and their device registrations are removed. Staff profile “active” and account “active” are separate concepts: disabling a staff profile removes teaching eligibility; account deactivation removes application access.
+
+When invitation delivery is configured, `ALLOW_ACCOUNT_INVITES=true` enables the explicit invitation action. Keep it false during preparation. Invites are sent by the AMF Supabase Auth project, whose SMTP settings should use the verified AMF mail configuration. Set the site URL and allowed redirect to `https://connect.almahdifoundation.org.uk/app?invite=1`. Allow the matching password-recovery callback as implemented in the portal. Do not enable public self-registration unless a separately reviewed admissions workflow is added.
+
+For staff: create the account, review the automatically created staff profile, set approved responsibilities and classes, record clearance decisions and expiry, then assign timetable duties. New profiles have no approvals or clearance by default. For parents: create the parent account, create/link the children and select one group in each applicable subject. All-class management remains explicitly reserved for administrators.
+
+## 4. Web/API deployment on a VPS
+
+Build and verify the source before starting production:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm typecheck
+pnpm test
+pnpm build
+```
+
+The production API serves `apps/web/dist`, so one service can host the portal, public pages and API. Start with `pnpm start` or use `docker compose -f deploy/compose.yml up -d --build`. The Docker service binds its host port to loopback. Configure TLS and the reverse proxy using `deploy/nginx.conf.example`; replace the hostname and certificate paths with real AMF values. Point Cloudflare/DNS at the chosen VPS after staging verification. Cloudflare Pages alone cannot run the PostgreSQL-backed Node API.
+
+Set `APP_ORIGIN` to the exact HTTPS origin. Configure trusted-proxy handling for the actual topology; do not blindly trust user-supplied forwarding headers. Keep the application's direct TCP port private. The public checks are `/health` and `/health/ready`; readiness queries the database. Do not put private responses behind shared caching. API responses use `Cache-Control: no-store` and the web uses a restrictive content security policy.
+
+Serve the existing WordPress site separately during the transition. This release's CMS is plain text. Existing media, historical pages, donation flows and redirects need a separate content inventory before the root domain is switched.
+
+## 5. Email and mobile push
+
+AMF needs a verified sending domain and its own Resend credentials. The existing KSOS sender is not used. Configure `RESEND_API_KEY`, `RESEND_FROM`, `RESEND_WEBHOOK_SECRET` and the HTTPS app origin. Keep `ALLOW_LIVE_DELIVERY=false` until a deliberate test with an authorised test recipient passes.
+
+Configure the provider webhook to `https://connect.almahdifoundation.org.uk/webhooks/resend`. Enable sent, delivered, bounced, complained and failed events. The handler verifies the raw signed body before parsing, saves the event durably, handles replays, and reconciles events which arrive before the API has stored the provider identifier. Complaints and bounces suppress future delivery to the affected address. Queued records snapshot their destination/content; publishing or rerunning a worker does not create duplicate recipients.
+
+Messages go to one email address per request, so other parents' addresses are not exposed. HTML content is escaped and a plain-text alternative is included. Service notices are available in-app immediately. A queued/sent/delivered status describes the delivery transport; only the explicit acknowledgement action indicates the recipient has acknowledged a notice.
+
+The worker uses bounded retries with a stable provider idempotency key. Messages older than the retry window stop for review. Do not automatically recreate failed messages as new requests: review the failure and any uncertain provider outcome first. Push has different delivery guarantees; Expo tickets and receipts are tracked, and unregistered device tokens are removed. A successful push receipt is not proof that a parent saw a notification.
+
+Native push requires real Expo/EAS project credentials plus APNs/FCM setup and a registered device. `EXPO_ACCESS_TOKEN` is server-only. Notification lock screens show a generic AMF update; child information stays in the authenticated application.
+
+## 6. Scheduled operations
+
+`pnpm automation` queues due reminders; `pnpm worker` processes the queue and checks receipts. Both are short-lived commands suitable for a scheduler. Run each approximately once per minute. Use `deploy/amf-automation.service`/`.timer` and `deploy/amf-deliveries.service`/`.timer` as examples. They read `/opt/amf-connect/.env`, run under the dedicated `amf` operating-system account, and prevent overlapping invocations of the same systemd unit.
+
+Automation uses **Europe/London**, including British Summer Time. Staff confirmation requests begin at 18:00 on the configured lead day; an optional same-day reminder runs before the programme starts. Reminders stop after teaching starts. Draft editing does not hide the last published Sunday from automation. Readiness and missing-arrival summaries use actual timed slots, not a single headcount. Missing check-in raises a prompt for management; it does not automatically label a teacher a no-show.
+
+Fees and notice acknowledgements have deduplicated reminders. Leave approval and material availability changes affect staffing immediately. Communications queued in demo remain previews and cannot be sent by the live worker.
+
+## 7. Native app release
+
+Follow `apps/mobile/README.md`. Install its independent dependencies with `npm ci`. Run strict typechecking and unit tests, then export both platforms to verify the Metro application. A Metro export is not an App Store/Google Play binary. Signed builds require the Foundation's Apple Developer/Google Play and Expo project configuration, bundle/package identifiers, app icons, privacy statements and real-device notification checks.
+
+Set `EXPO_PUBLIC_API_URL` to the HTTPS AMF API origin. It is a public address, never a credential. Web account setup/recovery completes before native sign-in. Parent/teacher users have role-appropriate native workspaces; detailed organisation setup remains easiest in the web administrator workspace.
+
+## 8. Recovery and release evidence
+
+Back up PostgreSQL on a schedule and retain encrypted copies in an AMF-controlled location. Select retention with the Foundation's data policy. Rehearse a restore into a separate AMF staging database, then verify account mapping, schedules, guardian links, fee balances, outbox states and audit records before considering the backup proven. Provider-managed backups need the same restore exercise; a dashboard status alone is not a restore test.
+
+Before inviting real families, verify the deployed runtime role, MFA flow, role boundaries with dedicated test accounts, two-device staffing updates, email webhook outcomes, a physical iPhone and Android notification, and one restore. Avoid live children’s records during these checks. Observe health, failed deliveries, database storage and backup completion. Keep provider credentials rotated and third-party dependencies updated through reviewed changes.
+
+Rollback application code to the prior verified image/commit. Do not restore an older database merely to roll back a frontend: that can lose attendance and payments. Schema changes should be compatible with the current and previous application release or carry an explicit migration/recovery plan.

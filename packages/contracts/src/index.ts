@@ -1,0 +1,367 @@
+export type Role = 'admin' | 'teacher' | 'parent';
+export interface Actor {
+  id: string;
+  name: string;
+  email: string;
+  roles: Role[];
+  allClasses: boolean;
+  groupIds: string[];
+  childIds: string[];
+}
+export interface Group {
+  id: string;
+  subjectId: string;
+  name: string;
+}
+export interface Subject {
+  id: string;
+  name: string;
+}
+export interface Staff {
+  id: string;
+  userId: string;
+  name: string;
+  email: string;
+  phone?: string;
+  active: boolean;
+  approvedRoles: string[];
+  approvedGroups: string[];
+  safeguardingCleared: boolean;
+  clearanceExpires?: string;
+}
+export interface Student {
+  id: string;
+  name: string;
+  dateOfBirth?: string;
+  guardianIds: string[];
+  groupIds: string[];
+  active: boolean;
+  emergencyContact?: string;
+}
+export interface Slot {
+  id: string;
+  role: string;
+  groupId?: string;
+  staffId?: string;
+}
+export type Availability = 'pending' | 'confirmed' | 'tentative' | 'unavailable' | 'available';
+export type Arrival = 'not_arrived' | 'checked_in' | 'late' | 'checked_out' | 'no_show';
+export interface StaffResponse {
+  availability: Availability;
+  arrival: Arrival;
+  eta?: string;
+  note?: string;
+  updatedAt?: string;
+}
+export interface ScheduleItem {
+  id: string;
+  title: string;
+  kind: string;
+  start: string;
+  end: string;
+  location: string;
+  visibility: 'all' | 'staff' | 'parents' | 'groups';
+  groupIds: string[];
+  instructions: string;
+  slots: Slot[];
+}
+export interface Task {
+  id: string;
+  title: string;
+  done: boolean;
+  ownerId?: string;
+  critical: boolean;
+}
+export interface Session {
+  id: string;
+  date: string;
+  title: string;
+  status: 'draft' | 'published' | 'completed' | 'cancelled';
+  version: number;
+  items: ScheduleItem[];
+  responses: Record<string, StaffResponse>;
+  tasks: Task[];
+}
+export interface Attendance {
+  id: string;
+  sessionId: string;
+  groupId: string;
+  studentId: string;
+  status: 'present' | 'absent' | 'late' | 'excused';
+  note: string;
+  recordedBy: string;
+}
+export interface LeaveRequest {
+  id: string;
+  staffId: string;
+  dates: string[];
+  reason: string;
+  status: 'pending' | 'approved' | 'declined';
+  reviewedBy?: string;
+}
+export interface Invoice {
+  id: string;
+  studentId: string;
+  description: string;
+  amountPence: number;
+  dueDate: string;
+  payments: {
+    id: string;
+    amountPence: number;
+    method: 'cash' | 'bank' | 'card';
+    reference: string;
+    date: string;
+  }[];
+}
+export interface Lesson {
+  id: string;
+  groupId: string;
+  title: string;
+  content: string;
+  homework: string;
+  dueDate?: string;
+  published: boolean;
+}
+export interface Assessment {
+  id: string;
+  studentId: string;
+  groupId: string;
+  title: string;
+  score: number;
+  maximum: number;
+  feedback: string;
+  date: string;
+}
+export interface Audience {
+  type: 'parents' | 'staff' | 'everyone' | 'groups';
+  groupIds: string[];
+}
+export interface Announcement {
+  id: string;
+  title: string;
+  body: string;
+  audience: Audience;
+  channels: ('email' | 'push' | 'inapp')[];
+  requiresAcknowledgement: boolean;
+  category: 'service' | 'marketing';
+  status: 'draft' | 'published';
+  publishedAt?: string;
+  acknowledgedBy: string[];
+}
+export interface Thread {
+  id: string;
+  title: string;
+  participantIds: string[];
+  messages: { id: string; authorId: string; body: string; createdAt: string }[];
+}
+export interface Page {
+  id: string;
+  slug: string;
+  title: string;
+  body: string;
+  published: boolean;
+}
+export interface Delivery {
+  id: string;
+  announcementId?: string;
+  recipientId: string;
+  channel: string;
+  status:
+    | 'queued'
+    | 'sent'
+    | 'delivered'
+    | 'bounced'
+    | 'complained'
+    | 'failed'
+    | 'suppressed'
+    | 'preview';
+  attempts: number;
+  error?: string;
+  createdAt: string;
+}
+export interface AuditEvent {
+  id: string;
+  actorId: string;
+  action: string;
+  entityId: string;
+  createdAt: string;
+}
+export interface Settings {
+  name: string;
+  timezone: 'Europe/London';
+  confirmationDaysBefore: number;
+  reminderDaysBefore: number;
+  startTime: string;
+  endTime: string;
+  contactEmail: string;
+}
+export interface Bootstrap {
+  accounts?: Pick<Actor, 'id' | 'name' | 'email' | 'roles'>[];
+  actor: Actor;
+  demo: boolean;
+  subjects: Subject[];
+  groups: Group[];
+  staff: Staff[];
+  students: Student[];
+  sessions: Session[];
+  attendance: Attendance[];
+  leaveRequests: LeaveRequest[];
+  invoices: Invoice[];
+  lessons: Lesson[];
+  assessments: Assessment[];
+  announcements: Announcement[];
+  threads: Thread[];
+  pages: Page[];
+  deliveries: Delivery[];
+  audit: AuditEvent[];
+  settings: Settings;
+}
+export interface AccountAdmin {
+  id: string;
+  name: string;
+  email: string;
+  roles: Role[];
+  allClasses: boolean;
+  groupIds: string[];
+  active: boolean;
+  authSubject?: string;
+  version: number;
+  invitationStatus?: 'not_sent' | 'pending' | 'sent' | 'failed' | 'unknown';
+  invitedAt?: string;
+  invitationError?: string;
+}
+export interface AppConfig {
+  requireAdminMfa?: boolean;
+  demo: boolean;
+  demoAccounts: Pick<Actor, 'id' | 'name' | 'roles'>[];
+  supabaseUrl?: string;
+  supabasePublishableKey?: string;
+}
+export type Command =
+  | { type: 'device.register'; token: string; platform: 'ios' | 'android' }
+  | { type: 'device.unregister'; token: string }
+  | { type: 'session.save'; session: Session; expectedVersion?: number }
+  | { type: 'session.publish'; sessionId: string; expectedVersion: number }
+  | { type: 'session.cancel'; sessionId: string; expectedVersion: number; reason: string }
+  | { type: 'session.delete'; sessionId: string; expectedVersion: number }
+  | { type: 'response.save'; sessionId: string; staffId: string; response: StaffResponse }
+  | {
+      type: 'cover.assign';
+      sessionId: string;
+      itemId: string;
+      slotId: string;
+      staffId: string;
+      expectedVersion: number;
+    }
+  | { type: 'task.toggle'; sessionId: string; taskId: string; done: boolean }
+  | { type: 'student.save'; student: Student }
+  | { type: 'staff.save'; staff: Staff }
+  | { type: 'attendance.save'; records: Attendance[] }
+  | { type: 'absence.report'; studentId: string; sessionId: string; note: string }
+  | { type: 'leave.save'; request: LeaveRequest }
+  | { type: 'leave.review'; requestId: string; decision: 'approved' | 'declined' }
+  | { type: 'invoice.save'; invoice: Invoice }
+  | { type: 'payment.record'; invoiceId: string; payment: Invoice['payments'][number] }
+  | { type: 'lesson.save'; lesson: Lesson }
+  | { type: 'assessment.save'; assessment: Assessment }
+  | { type: 'announcement.save'; announcement: Announcement }
+  | { type: 'announcement.publish'; announcementId: string }
+  | { type: 'announcement.acknowledge'; announcementId: string }
+  | { type: 'thread.create'; thread: Thread }
+  | { type: 'message.send'; threadId: string; body: string }
+  | { type: 'page.save'; page: Page }
+  | { type: 'settings.save'; settings: Settings };
+export interface CoveragePosition {
+  itemId: string;
+  slotId: string;
+  groupId: string | null;
+  staffId: string | null;
+  status: string;
+}
+export interface Coverage {
+  positions: CoveragePosition[];
+  gaps: CoveragePosition[];
+  required: number;
+  covered: number;
+  ready: boolean;
+}
+export interface CommandResult {
+  ok: true;
+  id?: string;
+}
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+  ) {
+    super(message);
+  }
+}
+export class AmfClient {
+  constructor(
+    public baseUrl = '',
+    public token: () => string | Promise<string> = () => '',
+  ) {}
+  async request<T>(path: string, body?: unknown): Promise<T> {
+    const token = await this.token();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 25000);
+    try {
+      const response = await fetch(`${this.baseUrl}${path}`, {
+        signal: controller.signal,
+        method: body === undefined ? 'GET' : 'POST',
+        headers: {
+          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      let result: any;
+      try {
+        result = await response.json();
+      } catch {
+        throw new ApiError(
+          'The server returned an unexpected response. Please try again.',
+          response.status,
+        );
+      }
+      if (!response.ok)
+        throw new ApiError(result.error || 'The request could not be completed.', response.status);
+      return result as T;
+    } catch (error) {
+      if (controller.signal.aborted)
+        throw new ApiError('The request timed out. Check your connection and try again.', 408);
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  accounts() {
+    return this.request<{ accounts: AccountAdmin[]; invitationsEnabled: boolean }>('/v1/accounts');
+  }
+  saveAccount(account: AccountAdmin, expectedVersion?: number) {
+    return this.request<CommandResult>('/v1/accounts/save', { account, expectedVersion });
+  }
+  inviteAccount(accountId: string, expectedVersion: number) {
+    return this.request<CommandResult>('/v1/accounts/invite', { accountId, expectedVersion });
+  }
+  config() {
+    return this.request<AppConfig>('/v1/config');
+  }
+  bootstrap() {
+    return this.request<Bootstrap>('/v1/bootstrap');
+  }
+  command(command: Command) {
+    return this.request<CommandResult>('/v1/commands', command);
+  }
+  coverage(sessionId: string, mode: 'planned' | 'live' = 'planned') {
+    return this.request<Coverage>(
+      `/v1/sessions/${encodeURIComponent(sessionId)}/coverage?mode=${mode}`,
+    );
+  }
+  candidates(sessionId: string, itemId: string, slotId: string) {
+    return this.request<{ staff: Staff[] }>(
+      `/v1/sessions/${encodeURIComponent(sessionId)}/cover?itemId=${encodeURIComponent(itemId)}&slotId=${encodeURIComponent(slotId)}`,
+    );
+  }
+}

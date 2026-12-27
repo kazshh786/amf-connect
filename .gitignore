@@ -11,3 +11,12 @@ coverage/
 *.p12
 *.csv
 *.sql.gz
+
+.data/
+.env.local
+playwright-report/
+test-results/
+.expo/
+apps/mobile/node_modules/
+apps/mobile/dist/
+artifacts/

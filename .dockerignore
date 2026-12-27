@@ -1,0 +1,11 @@
+.git
+node_modules
+.env
+.env.*
+.data
+apps/mobile/node_modules
+apps/mobile/.expo
+apps/mobile/dist
+playwright-report
+test-results
+artifacts

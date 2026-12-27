@@ -1,0 +1,27 @@
+{
+  "expo": {
+    "name": "AMF Connect",
+    "slug": "amf-connect",
+    "version": "0.2.0",
+    "scheme": "amfconnect",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#123b35",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "uk.org.almahdifoundation.connect"
+    },
+    "android": {
+      "package": "uk.org.almahdifoundation.connect",
+      "permissions": ["POST_NOTIFICATIONS"]
+    },
+    "plugins": [
+      "expo-secure-store",
+      [
+        "expo-notifications",
+        { "color": "#123b35", "defaultChannel": "madrassa-updates" }
+      ]
+    ],
+    "extra": { "brandingProvisional": true }
+  }
+}
