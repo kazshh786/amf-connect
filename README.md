@@ -79,6 +79,8 @@ See [docs/operations.md](docs/operations.md) for the deployment, authentication,
 
 The independent **AMF Connect** Supabase project is now provisioned under **KS STUDIO** in London. Its private schema and subject/group reference data are installed. See [docs/provisioning.md](docs/provisioning.md) for verified infrastructure status and the remaining runtime, authentication and hosting access requirements.
 
+See [docs/email-readiness.md](docs/email-readiness.md) for the verified email-account limits, AMF sender setup and callback isolation requirements before enabling live parent updates.
+
 ## Data and credentials
 
 Use an independent AMF database and authentication project. Keep the `amf` database schema out of public Data API exposure. Migration credentials and runtime credentials are separate. Never commit `.env`, database directories, student/staff records, production exports or provider secrets. The repository's `.gitignore` and `.dockerignore` exclude local state and configuration.

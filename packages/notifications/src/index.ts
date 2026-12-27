@@ -319,7 +319,42 @@ export async function processOutbox(
 }
 interface EmailEvent {
   type: string;
-  data: { email_id?: string; to?: string[]; bounce?: { type?: string } };
+  data: { email_id: string };
+}
+const deliveryEventTypes = new Set([
+  'email.sent',
+  'email.delivered',
+  'email.bounced',
+  'email.complained',
+  'email.failed',
+]);
+
+// Resend's email events expose data.from as either a mailbox or Name <mailbox>.
+// Accept one ordinary mailbox, never a list or a value with header controls.
+function senderMailbox(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length > 512 || /[\r\n\0]/.test(value)) return null;
+  const trimmed = value.trim();
+  const named = /^[^<>]*<([^<>]+)>$/.exec(trimmed);
+  const mailbox = (named?.[1] ?? trimmed).trim();
+  if (mailbox.length > 254) return null;
+  const parts = mailbox.split('@');
+  if (parts.length !== 2) return null;
+  const [local, domain] = parts as [string, string];
+  if (
+    !/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+$/i.test(local) ||
+    local.length > 64 ||
+    local.startsWith('.') ||
+    local.endsWith('.') ||
+    local.includes('..')
+  )
+    return null;
+  const labels = domain.split('.');
+  if (
+    labels.length < 2 ||
+    labels.some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))
+  )
+    return null;
+  return mailbox.toLowerCase();
 }
 async function applyEmailEvent(q: Query, id: string, event: EmailEvent) {
   const mapping: Record<string, string> = {
@@ -373,7 +408,13 @@ export async function reconcileEmailEvents(store: Store) {
       await applyEmailEvent(q, String(row.id), row.payload as EmailEvent);
   });
 }
-export async function registerDeliveryWebhook(app: FastifyInstance, store: Store, secret?: string) {
+export async function registerDeliveryWebhook(
+  app: FastifyInstance,
+  store: Store,
+  secret?: string,
+  configuredSender?: string,
+) {
+  const expectedSender = senderMailbox(configuredSender);
   await app.register(async (webhookApp) => {
     webhookApp.removeContentTypeParser('application/json');
     webhookApp.addContentTypeParser(
@@ -382,8 +423,9 @@ export async function registerDeliveryWebhook(app: FastifyInstance, store: Store
       (_req, body, done) => done(null, body),
     );
     webhookApp.post('/webhooks/resend', async (req, reply) => {
-      if (!secret) return reply.code(503).send({ error: 'Webhook is not configured.' });
-      let event: EmailEvent;
+      if (!secret || !expectedSender)
+        return reply.code(503).send({ error: 'Webhook is not configured.' });
+      let incoming: { type?: unknown; data?: { email_id?: unknown; from?: unknown } } | null;
       const id = String(req.headers['svix-id'] ?? '');
       try {
         const raw = req.body as Buffer;
@@ -392,22 +434,36 @@ export async function registerDeliveryWebhook(app: FastifyInstance, store: Store
           'svix-timestamp': String(req.headers['svix-timestamp'] ?? ''),
           'svix-signature': String(req.headers['svix-signature'] ?? ''),
         });
-        event = JSON.parse(raw.toString('utf8')) as EmailEvent;
+        incoming = JSON.parse(raw.toString('utf8')) as typeof incoming;
       } catch {
         return reply.code(400).send({ error: 'Invalid webhook signature.' });
       }
-      if (!event || typeof event.type !== 'string' || !event.data)
+      if (!incoming || typeof incoming.type !== 'string' || !incoming.data)
         return reply.code(400).send({ error: 'Invalid event.' });
+      // An account may have several applications. A valid provider signature
+      // alone does not establish that an email belongs to this AMF sender.
+      if (
+        !deliveryEventTypes.has(incoming.type) ||
+        senderMailbox(incoming.data.from) !== expectedSender
+      )
+        return { ok: true, ignored: true };
+      if (
+        typeof incoming.data.email_id !== 'string' ||
+        !/^[a-z0-9_-]{1,200}$/i.test(incoming.data.email_id)
+      )
+        return reply.code(400).send({ error: 'Invalid event.' });
+      const event: EmailEvent = { type: incoming.type, data: { email_id: incoming.data.email_id } };
       await store.transaction(async (q) => {
         await q(
           'INSERT INTO amf.webhook_events(id,payload,created_at) VALUES($1,$2::jsonb,now()) ON CONFLICT DO NOTHING',
           [id, JSON.stringify(event)],
         );
         const existing = await q(
-          'SELECT processed_at FROM amf.webhook_events WHERE id=$1 FOR UPDATE',
+          'SELECT processed_at,payload FROM amf.webhook_events WHERE id=$1 FOR UPDATE',
           [id],
         );
-        if (!existing.rows[0]?.processed_at) await applyEmailEvent(q, id, event);
+        if (!existing.rows[0]?.processed_at)
+          await applyEmailEvent(q, id, existing.rows[0]!.payload as EmailEvent);
       });
       return { ok: true };
     });

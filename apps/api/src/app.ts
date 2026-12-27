@@ -342,7 +342,12 @@ export async function buildApp(options: AppOptions = {}) {
       return { staff: coverCandidates(session, req.query.itemId, req.query.slotId, state.staff) };
     },
   );
-  await registerDeliveryWebhook(app, store, process.env.RESEND_WEBHOOK_SECRET);
+  await registerDeliveryWebhook(
+    app,
+    store,
+    process.env.RESEND_WEBHOOK_SECRET,
+    process.env.RESEND_FROM,
+  );
   const directory = options.staticDirectory;
   if (directory && existsSync(path.join(directory, 'index.html'))) {
     await app.register(fastifyStatic, {

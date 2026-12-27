@@ -57,7 +57,7 @@ Serve the existing WordPress site separately during the transition. This release
 
 AMF needs a verified sending domain and its own Resend credentials. The existing KSOS sender is not used. Configure `RESEND_API_KEY`, `RESEND_FROM`, `RESEND_WEBHOOK_SECRET` and the HTTPS app origin. Keep `ALLOW_LIVE_DELIVERY=false` until a deliberate test with an authorised test recipient passes.
 
-Configure the provider webhook to `https://connect.almahdifoundation.org.uk/webhooks/resend`. Enable sent, delivered, bounced, complained and failed events. The handler verifies the raw signed body before parsing, saves the event durably, handles replays, and reconciles events which arrive before the API has stored the provider identifier. Complaints and bounces suppress future delivery to the affected address. Queued records snapshot their destination/content; publishing or rerunning a worker does not create duplicate recipients.
+Configure the provider webhook to `https://connect.almahdifoundation.org.uk/webhooks/resend`. Enable sent, delivered, bounced, complained and failed events. Both the signing secret and a valid `RESEND_FROM` are required; otherwise the endpoint fails closed. The handler verifies the raw signed body and accepts only the configured AMF sender's mailbox before persistence. Other or missing event senders are acknowledged and ignored. Accepted payloads retain only the event type and provider email ID, omitting recipient addresses, subjects and message content. The handler saves these identifiers durably, handles replays, and reconciles events which arrive before the API has stored the provider identifier. Complaints and bounces suppress future delivery to the address on the matching AMF outbox row. Queued records snapshot their destination/content; publishing or rerunning a worker does not create duplicate recipients. See `docs/email-readiness.md` for the observed provider limits and the shared-account callback isolation that still needs confirmation.
 
 Messages go to one email address per request, so other parents' addresses are not exposed. HTML content is escaped and a plain-text alternative is included. Service notices are available in-app immediately. A queued/sent/delivered status describes the delivery transport; only the explicit acknowledgement action indicates the recipient has acknowledged a notice.
 
@@ -77,7 +77,7 @@ Fees and notice acknowledgements have deduplicated reminders. Leave approval and
 
 Follow `apps/mobile/README.md`. Install its independent dependencies with `npm ci`. Run strict typechecking and unit tests, then export both platforms to verify the Metro application. A Metro export is not an App Store/Google Play binary. Signed builds require the Foundation's Apple Developer/Google Play and Expo project configuration, bundle/package identifiers, app icons, privacy statements and real-device notification checks.
 
-Set `EXPO_PUBLIC_API_URL` to the HTTPS AMF API origin. It is a public address, never a credential. Web account setup/recovery completes before native sign-in. Parent/teacher users have role-appropriate native workspaces; detailed organisation setup remains easiest in the web administrator workspace.
+Set `EXPO_PUBLIC_AMF_API_URL` to the HTTPS AMF API origin. It is a public address, never a credential. Web account setup/recovery completes before native sign-in. Parent/teacher users have role-appropriate native workspaces; detailed organisation setup remains easiest in the web administrator workspace.
 
 ## 8. Recovery and release evidence
 
