@@ -17,7 +17,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 export const palette = {
   green: '#123b35',
   ink: '#203a33',
-  muted: '#687a71',
+  muted: '#53675c',
   canvas: '#f4f6f3',
   line: '#dfe7dd',
   brass: '#d6b97c',
@@ -25,37 +25,46 @@ export const palette = {
   warning: '#80581f',
   red: '#9e3e32',
 };
+
+// Material 3 baseline metrics, with the native platform typeface. Text and
+// TextInput retain React Native's system font scaling; these are not size caps.
+export const typography = StyleSheet.create({
+  headlineLarge: { fontSize: 32, lineHeight: 40, fontWeight: '500', letterSpacing: 0 },
+  headlineMedium: { fontSize: 28, lineHeight: 36, fontWeight: '500', letterSpacing: 0 },
+  titleLarge: { fontSize: 22, lineHeight: 28, fontWeight: '500', letterSpacing: 0 },
+  titleMedium: { fontSize: 16, lineHeight: 24, fontWeight: '500', letterSpacing: 0.15 },
+  bodyLarge: { fontSize: 16, lineHeight: 24, fontWeight: '400', letterSpacing: 0.5 },
+  bodyMedium: { fontSize: 14, lineHeight: 20, fontWeight: '400', letterSpacing: 0.25 },
+  bodySmall: { fontSize: 12, lineHeight: 16, fontWeight: '400', letterSpacing: 0.4 },
+  labelLarge: { fontSize: 14, lineHeight: 20, fontWeight: '500', letterSpacing: 0.1 },
+  labelMedium: { fontSize: 12, lineHeight: 16, fontWeight: '500', letterSpacing: 0.5 },
+});
+
 export const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: palette.canvas },
   content: { padding: 20, paddingBottom: 34, gap: 16 },
   h1: {
-    fontSize: 29,
-    lineHeight: 35,
-    fontWeight: '700',
+    ...typography.headlineLarge,
     color: palette.ink,
-    letterSpacing: -0.9,
+    flexShrink: 1,
   },
   h2: {
-    fontSize: 20,
-    lineHeight: 27,
-    fontWeight: '700',
+    ...typography.titleLarge,
     color: palette.ink,
-    letterSpacing: -0.4,
+    flexShrink: 1,
   },
-  h3: { fontSize: 16, lineHeight: 23, fontWeight: '700', color: palette.ink },
-  body: { fontSize: 15, lineHeight: 23, color: palette.ink },
-  muted: { fontSize: 13, lineHeight: 20, color: palette.muted },
+  h3: { ...typography.titleMedium, color: palette.ink, flexShrink: 1 },
+  body: { ...typography.bodyLarge, color: palette.ink, flexShrink: 1 },
+  muted: { ...typography.bodyMedium, color: palette.muted, flexShrink: 1 },
   eyebrow: {
-    fontSize: 10,
-    lineHeight: 16,
-    fontWeight: '700',
-    letterSpacing: 1.7,
-    textTransform: 'uppercase',
+    ...typography.labelMedium,
     color: palette.muted,
+    flexShrink: 1,
   },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10 },
   between: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 12,
@@ -77,30 +86,31 @@ export const styles = StyleSheet.create({
     gap: 12,
   },
   white: { color: palette.white },
-  heroMuted: { color: '#ccd9cf', fontSize: 13, lineHeight: 20 },
+  heroMuted: { ...typography.bodyMedium, color: '#ccd9cf', flexShrink: 1 },
   smallNumber: {
+    ...typography.headlineLarge,
     color: palette.ink,
-    fontWeight: '700',
-    fontSize: 30,
-    letterSpacing: -1,
+    flexShrink: 1,
   },
   separator: { height: 1, backgroundColor: palette.line },
-  grow: { flex: 1 },
+  grow: { flex: 1, minWidth: 0 },
   pill: {
     paddingVertical: 5,
     paddingHorizontal: 9,
     borderRadius: 7,
     backgroundColor: '#edf2eb',
     alignSelf: 'flex-start',
+    flexShrink: 1,
+    maxWidth: '100%',
   },
   pillText: {
-    fontSize: 11,
-    fontWeight: '700',
+    ...typography.labelMedium,
     color: palette.ink,
     textTransform: 'capitalize',
+    flexShrink: 1,
   },
   button: {
-    minHeight: 46,
+    minHeight: 48,
     borderRadius: 10,
     paddingHorizontal: 15,
     paddingVertical: 11,
@@ -109,12 +119,14 @@ export const styles = StyleSheet.create({
     alignItems: 'center',
     flexDirection: 'row',
     gap: 8,
+    maxWidth: '100%',
+    flexShrink: 1,
   },
   buttonText: {
+    ...typography.labelLarge,
     color: palette.white,
-    fontSize: 14,
-    fontWeight: '700',
     textAlign: 'center',
+    flexShrink: 1,
   },
   secondaryButton: {
     backgroundColor: '#edf2eb',
@@ -125,18 +137,19 @@ export const styles = StyleSheet.create({
   disabled: { opacity: 0.45 },
   field: { gap: 6 },
   input: {
+    ...typography.bodyLarge,
     minHeight: 48,
     padding: 12,
     borderWidth: 1,
     borderColor: '#c7d4c8',
     borderRadius: 10,
     backgroundColor: palette.white,
-    fontSize: 15,
     color: palette.ink,
+    flexShrink: 1,
   },
-  label: { fontSize: 12, fontWeight: '700', color: palette.ink },
+  label: { ...typography.labelLarge, color: palette.ink, flexShrink: 1 },
   chip: {
-    minHeight: 40,
+    minHeight: 48,
     paddingHorizontal: 13,
     paddingVertical: 9,
     borderRadius: 22,
@@ -144,9 +157,11 @@ export const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: palette.line,
     justifyContent: 'center',
+    maxWidth: '100%',
+    flexShrink: 1,
   },
   chipActive: { backgroundColor: palette.green, borderColor: palette.green },
-  chipText: { fontSize: 12, fontWeight: '600', color: palette.ink },
+  chipText: { ...typography.labelLarge, color: palette.ink, flexShrink: 1 },
   danger: { color: palette.red },
   notice: { backgroundColor: '#f7ecd9', padding: 12, borderRadius: 11 },
   modalHeader: {
@@ -155,6 +170,7 @@ export const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderColor: palette.line,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
     gap: 14,
@@ -210,8 +226,9 @@ export function Field({ label, ...props }: TextInputProps & { label: string }) {
       <Text style={styles.label}>{label}</Text>
       <TextInput
         accessibilityLabel={label}
-        placeholderTextColor="#829087"
+        placeholderTextColor={palette.muted}
         {...props}
+        allowFontScaling
         style={[
           styles.input,
           props.multiline && { minHeight: 110, textAlignVertical: 'top' },

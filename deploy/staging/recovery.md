@@ -16,14 +16,15 @@ needed. Both image tags must already be local; the script never pulls an image.
 The Linux host must report at least 3 GiB of currently available memory before
 the bounded recovery workload can start.
 
-The examples use the current private application image, `ae314f5`. The completed
-27 December 2026 rehearsal at 12:38:24 UTC used the earlier `9e900fc` image; its
-recorded [recovery evidence](../../docs/verification.md#backup-and-recovery-evidence)
-remains unchanged.
+The examples pin the reviewed curriculum-capable image, `4f23128`, which includes
+the v2 helper. Do not substitute a pre-curriculum image for a nine-table backup.
+The latest application rollout is recorded in its release pull request. Earlier
+eight-table and later nine-table rehearsals remain documented in the
+[recovery evidence](../../docs/verification.md#backup-and-recovery-evidence).
 
 ```bash
 python3 deploy/staging/recovery.py backup-and-rehearse \
-  --app-image amf-connect-staging:ae314f5 --pg-image postgres:17.12-bookworm
+  --app-image amf-connect-staging:4f23128 --pg-image postgres:17.12-bookworm
 ```
 
 The `pg_dump`, `pg_restore` and `postgres` binaries must all be version 17.12 or
@@ -35,7 +36,7 @@ running recovery. Run only a backup with:
 
 ```bash
 python3 deploy/staging/recovery.py backup \
-  --app-image amf-connect-staging:ae314f5 --pg-image postgres:17.12-bookworm
+  --app-image amf-connect-staging:4f23128 --pg-image postgres:17.12-bookworm
 ```
 
 To rehearse an earlier snapshot, replace the example filename with the exact
@@ -45,7 +46,7 @@ filename in the protected backup directory, never a target database URL.
 ```bash
 python3 deploy/staging/recovery.py rehearse \
   amf-schema-YYYYMMDDTHHMMSSZ-012345abcdef.amfenc \
-  --app-image amf-connect-staging:ae314f5 --pg-image postgres:17.12-bookworm
+  --app-image amf-connect-staging:4f23128 --pg-image postgres:17.12-bookworm
 ```
 
 Successful output contains the encrypted backup filename and, for a rehearsal,

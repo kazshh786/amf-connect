@@ -99,6 +99,30 @@ These are future release commands; no cloud build or store submission was perfor
 
 Before public distribution, complete the real organisation signing credentials, APNs / FCM configuration, production API and account invitations, final icon / splash / brand assets, store listing information, privacy details, and physical-device acceptance checks. The evergreen / warm-white / brass design is provisional; it is not presented as a verified copy of the existing website's branding.
 
+## Accessible typography
+
+The shared native type roles in `src/ui.tsx` follow the
+[Material 3 type scale](https://developer.android.com/develop/ui/compose/designsystems/material3)
+using the platform typeface: headings 32/40, section titles 22/28, body text
+16/24, secondary text 14/20, action labels 14/20 and minor labels 12/16. Values
+are the base font size/line height before the user's system text setting.
+
+Text and input labels retain system font scaling without a maximum multiplier
+or shrink-to-fit. Decorative tab/checkmark glyphs remain fixed, while their
+separate accessible labels scale. Buttons, chips, badges and headings can wrap
+and grow vertically. The tab bar responds to the OS font scale and wraps its
+items when the labels need more room. Short conversation/objective previews
+retain the existing explicit action that opens their full content.
+
+Muted and placeholder text uses a darker green-grey. Its checked contrast is at
+least 5.12:1 against the currently used white, canvas, message, chip and notice
+surfaces; text on the dark green hero also exceeds 4.5:1. These checks address
+the [text contrast criterion](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html),
+not a complete accessibility certification. Native compilation verifies that
+these styles build. Physical iOS and Android checks at 100% and 200% text size,
+including keyboard-open forms and narrow-screen navigation, remain part of
+device acceptance.
+
 ## Verification
 
 ```sh
