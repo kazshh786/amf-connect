@@ -1,12 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  coverAssignment,
   deepLinkTab,
   isCalendarDate,
   isSundayDate,
   londonDate,
   nextSession,
   outstanding,
+  programmeSessions,
+  sameStaffingContext,
+  staffingContext,
+  staffingOpen,
   timetable,
 } from './selectors';
 import { createSessionStorage, type NativeStore } from './secure-storage';
@@ -27,6 +32,151 @@ test('next session ignores cancelled Sundays', () => {
     { id: 'next', date: '2027-01-10', status: 'published' },
   ] as Session[];
   assert.equal(nextSession(sessions, '2027-01-01')?.id, 'next');
+});
+
+function differingProgrammes() {
+  const published: Session = {
+    id: 'sunday',
+    date: '2027-02-07',
+    title: 'Published Sunday',
+    status: 'published',
+    version: 3,
+    items: [
+      {
+        id: 'lesson',
+        title: 'Test Arabic lesson',
+        kind: 'Lesson',
+        start: '09:00',
+        end: '09:50',
+        location: '',
+        visibility: 'groups',
+        groupIds: ['arabic/1'],
+        instructions: '',
+        slots: [{ id: 'teaching', role: 'teacher', groupId: 'arabic/1', staffId: 'original' }],
+      },
+    ],
+    responses: { original: { availability: 'confirmed', arrival: 'checked_in' } },
+    tasks: [],
+  };
+  const working: Session = {
+    ...published,
+    title: 'Unpublished edits',
+    date: '2027-03-07',
+    status: 'draft',
+    version: 8,
+    items: [
+      {
+        ...published.items[0],
+        start: '11:00',
+        end: '11:50',
+        slots: [{ ...published.items[0].slots[0], staffId: 'draft-teacher' }],
+      },
+    ],
+  };
+  const draftOnly: Session = { ...working, id: 'unpublished', date: '2027-02-14' };
+  const data = {
+    actor: {
+      id: 'administrator',
+      roles: ['admin', 'teacher', 'parent'],
+      allClasses: true,
+      groupIds: [],
+      childIds: [],
+    },
+    sessions: [working, draftOnly],
+    publishedSessions: [published],
+    staff: [],
+    students: [],
+  } as unknown as Bootstrap;
+  return { data, published, working, draftOnly };
+}
+
+test('native operations choose published dates, duties and versions while retaining draft-only planning', () => {
+  const { data, published, working, draftOnly } = differingProgrammes();
+  const sessions = programmeSessions(data, 'admin');
+  assert.deepEqual(sessions, [published, draftOnly]);
+  assert.equal(nextSession(sessions, '2027-01-01'), published);
+  assert.equal(sessions[0].items[0].slots[0].staffId, 'original');
+  const context = staffingContext(data, sessions[0], 'admin', 'planned');
+  assert.deepEqual(coverAssignment(context, context, 'lesson', 'teaching', 'cover'), {
+    type: 'cover.assign',
+    sessionId: published.id,
+    itemId: 'lesson',
+    slotId: 'teaching',
+    staffId: 'cover',
+    target: 'published',
+    expectedVersion: 3,
+  });
+  assert.equal(working.version, 8);
+  assert.equal(working.items[0].slots[0].staffId, 'draft-teacher');
+});
+
+test('administrator Teacher and Parent workspaces show only published programmes and retain all-class teaching access', () => {
+  const { data, published } = differingProgrammes();
+  assert.deepEqual(programmeSessions(data, 'teacher'), [published]);
+  assert.deepEqual(programmeSessions(data, 'parent'), [published]);
+  assert.deepEqual(
+    timetable(data, programmeSessions(data, 'teacher')[0], 'teacher'),
+    published.items,
+  );
+  assert.deepEqual(programmeSessions({ ...data, publishedSessions: undefined }, 'teacher'), []);
+  const teacher = {
+    ...data,
+    actor: { ...data.actor, roles: ['teacher'] },
+    sessions: [published],
+    publishedSessions: undefined,
+  } as Bootstrap;
+  assert.equal(programmeSessions(teacher, 'teacher'), teacher.sessions);
+  assert.equal(staffingContext(teacher, published, 'teacher', 'planned')?.target, 'published');
+});
+
+test('unpublished native cover explicitly saves the working draft and closed Sundays reject staffing actions', () => {
+  const { data, draftOnly } = differingProgrammes();
+  const context = staffingContext(data, draftOnly, 'admin', 'live');
+  assert.equal(coverAssignment(context, context, 'lesson', 'teaching', 'cover')?.target, 'working');
+  assert.equal(
+    coverAssignment(context, context, 'lesson', 'teaching', 'cover')?.expectedVersion,
+    draftOnly.version,
+  );
+  for (const status of ['completed', 'cancelled'] as const) {
+    const closed = { ...draftOnly, status };
+    const closedContext = staffingContext(data, closed, 'admin', 'live');
+    assert.equal(staffingOpen(closed), false);
+    assert.equal(
+      coverAssignment(closedContext, closedContext, 'lesson', 'teaching', 'cover'),
+      null,
+    );
+  }
+  assert.equal(staffingOpen(undefined), false);
+  assert.equal(coverAssignment(context, context, 'missing-item', 'teaching', 'cover'), null);
+});
+
+test('old native staffing results cannot be reused after workspace, mode, identity, Sunday or snapshot changes', () => {
+  const { data, published } = differingProgrammes();
+  const requested = staffingContext(data, published, 'admin', 'planned')!;
+  assert.equal(sameStaffingContext(requested, requested), true);
+  const changed = [
+    staffingContext(data, published, 'teacher', 'planned'),
+    staffingContext(data, published, 'admin', 'live'),
+    staffingContext(
+      { ...data, actor: { ...data.actor, id: 'another-account' } },
+      published,
+      'admin',
+      'planned',
+    ),
+    staffingContext(data, { ...published, id: 'other-sunday' }, 'admin', 'planned'),
+    staffingContext(data, { ...published, version: 4 }, 'admin', 'planned'),
+    staffingContext({ ...data }, published, 'admin', 'planned'),
+    { ...requested, target: 'working' as const },
+    null,
+  ];
+  for (const current of changed) {
+    assert.equal(sameStaffingContext(requested, current), false);
+    assert.equal(coverAssignment(requested, current, 'lesson', 'teaching', 'cover'), null);
+  }
+  // Even accidental in-place mutation must not reuse the captured old revision.
+  published.version++;
+  assert.equal(sameStaffingContext(requested, requested), false);
+  assert.equal(coverAssignment(requested, requested, 'lesson', 'teaching', 'cover'), null);
 });
 test('invoice balance uses integer pence', () => {
   assert.equal(

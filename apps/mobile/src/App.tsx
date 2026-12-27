@@ -30,11 +30,11 @@ import {
   type Coverage,
   type CoveragePosition,
   type Role,
-  type Session,
   type Staff,
 } from '../../../packages/contracts/src/index';
 import { createSessionStorage } from './secure-storage';
 import {
+  coverAssignment,
   deepLinkTab,
   formatDay,
   formatMoney,
@@ -44,7 +44,12 @@ import {
   nextSession,
   outstanding,
   ownStaff,
+  programmeSessions,
+  sameStaffingContext,
+  staffingContext,
+  staffingOpen,
   timetable,
+  type StaffingContext,
 } from './selectors';
 import { Badge, Button, Card, Chips, Empty, Field, Sheet, palette, styles as s } from './ui';
 
@@ -123,7 +128,11 @@ function ConnectApp() {
   const [mfaFactor, setMfaFactor] = useState('');
   const [mfaCode, setMfaCode] = useState('');
   const [selectedSession, setSelectedSession] = useState('');
-  const [coverage, setCoverage] = useState<Coverage | null>(null);
+  const [coverageResult, setCoverageResult] = useState<{
+    context: StaffingContext;
+    value: Coverage | null;
+    error: string;
+  } | null>(null);
   const [mode, setMode] = useState<'planned' | 'live'>('planned');
   const [sheet, setSheet] = useState<SheetName>(null);
   const [eta, setEta] = useState('');
@@ -140,8 +149,15 @@ function ConnectApp() {
   const [threadTitle, setThreadTitle] = useState('');
   const [threadParticipants, setThreadParticipants] = useState<string[]>([]);
   const [reply, setReply] = useState('');
-  const [coverSlot, setCoverSlot] = useState<CoveragePosition | null>(null);
-  const [candidates, setCandidates] = useState<Staff[]>([]);
+  const [coverRequest, setCoverRequest] = useState<{
+    context: StaffingContext;
+    position: CoveragePosition;
+    requestId: number;
+    candidates: Staff[] | null;
+    error: string;
+  } | null>(null);
+  const coverRequestId = useRef(0);
+  const currentStaffingContext = useRef<StaffingContext | null>(null);
   const [pushEnabled, setPushEnabled] = useState(false);
   const [privacyShield, setPrivacyShield] = useState(false);
   const auth = useRef<SupabaseClient | null>(null);
@@ -185,11 +201,6 @@ function ConnectApp() {
         currentAccount.current = result.actor.id;
         setRole((previous) =>
           result.actor.roles.includes(previous) ? previous : (result.actor.roles[0] ?? 'parent'),
-        );
-        setSelectedSession((previous) =>
-          result.sessions.some((x) => x.id === previous)
-            ? previous
-            : (nextSession(result.sessions)?.id ?? ''),
         );
         setError('');
       } catch (err) {
@@ -305,28 +316,60 @@ function ConnectApp() {
       appState.remove();
     };
   }, [refresh]);
-  const session = data?.sessions.find((x) => x.id === selectedSession);
+  const visibleSessions = useMemo(() => (data ? programmeSessions(data, role) : []), [data, role]);
+  const session =
+    visibleSessions.find((x) => x.id === selectedSession) ?? nextSession(visibleSessions);
+  const workingSession = data?.sessions.find((x) => x.id === session?.id);
+  const context = useMemo(
+    () => staffingContext(data, session, role, mode),
+    [data, session, role, mode],
+  );
+  currentStaffingContext.current = context;
+  const coverage = sameStaffingContext(coverageResult?.context, context)
+    ? coverageResult!.value
+    : null;
+  const coverageError = sameStaffingContext(coverageResult?.context, context)
+    ? coverageResult!.error
+    : '';
+  const activeCover = sameStaffingContext(coverRequest?.context, context) ? coverRequest : null;
+  const pendingDraft = context?.target === 'published' && workingSession?.status === 'draft';
   useEffect(() => {
-    if (!data || role !== 'admin' || !session) {
-      setCoverage(null);
+    const next = session?.id ?? '';
+    if (selectedSession !== next) setSelectedSession(next);
+  }, [session, selectedSession]);
+  useEffect(() => {
+    coverRequestId.current++;
+    setCoverRequest(null);
+    setSheet((current) => (current === 'cover' ? null : current));
+    return () => {
+      coverRequestId.current++;
+    };
+  }, [context]);
+  useEffect(() => {
+    if (!context || context.role !== 'admin' || !staffingOpen(context.session)) {
+      setCoverageResult(null);
       return;
     }
     let active = true;
+    const generation = requestGeneration.current;
+    const current = () =>
+      active &&
+      generation === requestGeneration.current &&
+      sameStaffingContext(context, currentStaffingContext.current);
     client
-      .coverage(session.id, mode)
+      .coverage(context.session.id, context.mode, context.target)
       .then((result) => {
-        if (active) setCoverage(result);
+        if (current()) setCoverageResult({ context, value: result, error: '' });
       })
       .catch((err) => {
-        if (active) {
-          setCoverage(null);
-          setError(safeError(err));
+        if (current()) {
+          setCoverageResult({ context, value: null, error: safeError(err) });
         }
       });
     return () => {
       active = false;
     };
-  }, [data, session, role, mode, client]);
+  }, [context, client]);
 
   async function mutate(command: Command, message = 'Saved') {
     if (busyRef.current) return false;
@@ -373,7 +416,7 @@ function ConnectApp() {
     requestGeneration.current++;
     currentAccount.current = '';
     setData(null);
-    setCoverage(null);
+    setCoverageResult(null);
     setSheet(null);
     setSelectedSession('');
     setLoading(true);
@@ -440,7 +483,7 @@ function ConnectApp() {
       requestGeneration.current++;
       currentAccount.current = '';
       setData(null);
-      setCoverage(null);
+      setCoverageResult(null);
       setPassword('');
       setMfaCode('');
       setMfaFactor('');
@@ -532,7 +575,7 @@ function ConnectApp() {
     data?.invoices.filter(
       (invoice) => role !== 'parent' || data.actor.childIds.includes(invoice.studentId),
     ) ?? [];
-  const absenceSessions = (data?.sessions ?? [])
+  const absenceSessions = visibleSessions
     .filter((value) => value.status === 'published' && value.date >= londonDate())
     .sort((a, b) => a.date.localeCompare(b.date));
 
@@ -545,7 +588,7 @@ function ConnectApp() {
       })
       .join('  /  ');
   }
-  function SessionPicker(options = data?.sessions ?? []) {
+  function SessionPicker(options = visibleSessions) {
     return (
       <ScrollView
         horizontal
@@ -557,23 +600,49 @@ function ConnectApp() {
           .map((value) => (
             <Pressable
               accessibilityRole="button"
-              accessibilityState={{ selected: value.id === selectedSession }}
+              accessibilityState={{ selected: value.id === session?.id }}
               key={value.id}
               onPress={() => setSelectedSession(value.id)}
-              style={[s.chip, value.id === selectedSession && s.chipActive]}
+              style={[s.chip, value.id === session?.id && s.chipActive]}
             >
-              <Text style={[s.chipText, value.id === selectedSession && s.white]}>
+              <Text style={[s.chipText, value.id === session?.id && s.white]}>
                 {formatDay(value.date)}
                 {value.status === 'cancelled' ? ' · Cancelled' : ''}
+                {value.status === 'completed' ? ' · Completed' : ''}
+                {value.status === 'draft' ? ' · Draft' : ''}
               </Text>
             </Pressable>
           ))}
       </ScrollView>
     );
   }
+  function ProgrammeStatus() {
+    if (!session || role !== 'admin') return null;
+    const closed = !staffingOpen(session);
+    return (
+      <Card>
+        <Badge
+          text={closed || context?.target === 'published' ? session.status : 'draft'}
+          warning={closed || context?.target !== 'published'}
+        />
+        <Text style={s.muted}>
+          {closed
+            ? 'Availability, arrival and cover changes are closed for this Sunday.'
+            : context?.target === 'published'
+              ? 'Staffing and cover use the published programme.'
+              : 'Draft programme: staffing and cover stay in planning until you publish.'}
+        </Text>
+        {pendingDraft && (
+          <Text style={s.muted}>
+            Separate draft changes are waiting in Schedule in the management portal.
+          </Text>
+        )}
+      </Card>
+    );
+  }
   function AvailabilityCard() {
     if (!session || !own || !data?.actor.roles.includes('teacher')) return null;
-    if (['cancelled', 'completed'].includes(session.status))
+    if (!staffingOpen(session))
       return (
         <Card>
           <Text style={s.h2}>
@@ -702,20 +771,70 @@ function ConnectApp() {
   }
 
   async function openCover(position: CoveragePosition) {
-    if (!session || session.status === 'cancelled') return;
+    if (
+      !context ||
+      context.role !== 'admin' ||
+      !staffingOpen(context.session) ||
+      !sameStaffingContext(context, currentStaffingContext.current)
+    )
+      return;
+    const requested = context;
+    const requestId = ++coverRequestId.current;
+    const generation = requestGeneration.current;
+    const current = () =>
+      requestId === coverRequestId.current &&
+      generation === requestGeneration.current &&
+      sameStaffingContext(requested, currentStaffingContext.current);
     setError('');
-    setCoverSlot(position);
-    setCandidates([]);
+    setCoverRequest({ context: requested, position, requestId, candidates: null, error: '' });
     setSheet('cover');
-    setBusy(true);
     try {
-      const result = await client.candidates(session.id, position.itemId, position.slotId);
-      setCandidates(result.staff);
+      const result = await client.candidates(
+        requested.session.id,
+        position.itemId,
+        position.slotId,
+        requested.target,
+      );
+      if (current())
+        setCoverRequest((previous) =>
+          previous?.requestId === requestId ? { ...previous, candidates: result.staff } : previous,
+        );
     } catch (err) {
-      setError(safeError(err));
-    } finally {
-      setBusy(false);
+      if (current())
+        setCoverRequest((previous) =>
+          previous?.requestId === requestId
+            ? { ...previous, candidates: [], error: safeError(err) }
+            : previous,
+        );
     }
+  }
+  async function assignCover(staffId: string) {
+    const requested = activeCover;
+    if (
+      !requested ||
+      requested.requestId !== coverRequestId.current ||
+      !requested.candidates?.some((staff) => staff.id === staffId)
+    )
+      return;
+    const command = coverAssignment(
+      requested.context,
+      currentStaffingContext.current,
+      requested.position.itemId,
+      requested.position.slotId,
+      staffId,
+    );
+    if (!command) return;
+    if (
+      await mutate(
+        command,
+        command.target === 'published'
+          ? 'Cover assigned to the published programme. Check the updated confirmation status.'
+          : 'Cover saved to the draft. Publish the programme in the management portal when it is ready.',
+      )
+    )
+      setSheet((current) =>
+        current === 'cover' && requested.requestId === coverRequestId.current ? null : current,
+      );
   }
   function openRegister(groupId: string) {
     if (!data || !session || session.status === 'cancelled') return;
@@ -823,6 +942,9 @@ function ConnectApp() {
 
   function Home() {
     if (!data) return null;
+    // Preparation tasks belong to the working programme; task.toggle mirrors
+    // completion only for matching published task IDs, never draft definitions.
+    const tasks = workingSession?.tasks ?? [];
     return (
       <>
         <View style={s.hero}>
@@ -846,14 +968,23 @@ function ConnectApp() {
             <Button label="View Sunday programme" secondary onPress={() => setTab('Schedule')} />
           )}
         </View>
-        {session?.status === 'cancelled' && (
+        {session && !staffingOpen(session) && (
           <Empty
-            title="This Sunday has been cancelled"
-            detail="Read the latest announcements for any further arrangements."
+            title={
+              session.status === 'cancelled'
+                ? 'This Sunday has been cancelled'
+                : 'This Sunday is completed'
+            }
+            detail={
+              session.status === 'cancelled'
+                ? 'Read the latest announcements for any further arrangements.'
+                : 'The programme remains available to review. Staffing updates are closed.'
+            }
           />
         )}
         {role === 'admin' && session && SessionPicker()}
-        {role === 'admin' && session && session.status !== 'cancelled' && (
+        {ProgrammeStatus()}
+        {role === 'admin' && session && staffingOpen(session) && (
           <>
             <Chips
               values={[
@@ -883,7 +1014,13 @@ function ConnectApp() {
                 </Card>
               </View>
             </View>
-            {coverage?.gaps.length ? (
+            {coverageError ? (
+              <Card>
+                <Text accessibilityRole="alert" style={s.danger}>
+                  {coverageError}
+                </Text>
+              </Card>
+            ) : coverage?.gaps.length ? (
               <Card>
                 <Text style={s.h2}>Resolve cover</Text>
                 {coverage.gaps.map((gap) => (
@@ -900,7 +1037,7 @@ function ConnectApp() {
                     <Button
                       label="Cover"
                       secondary
-                      disabled={busy}
+                      disabled={busy || !staffingOpen(session)}
                       onPress={() => void openCover(gap)}
                     />
                   </View>
@@ -924,8 +1061,8 @@ function ConnectApp() {
             )}
             <Card>
               <Text style={s.h2}>Sunday checklist</Text>
-              {session.tasks.length ? (
-                session.tasks.map((task) => (
+              {tasks.length ? (
+                tasks.map((task) => (
                   <Pressable
                     key={task.id}
                     accessibilityRole="checkbox"
@@ -1025,6 +1162,7 @@ function ConnectApp() {
           Lessons, special programmes and the details you need for the day.
         </Text>
         {SessionPicker()}
+        {ProgrammeStatus()}
         {session ? (
           <>
             <Card>
@@ -1636,7 +1774,7 @@ function ConnectApp() {
         </View>
       </SafeAreaView>
       <Sheet
-        visible={sheet !== null && !privacyShield}
+        visible={sheet !== null && !privacyShield && (sheet !== 'cover' || activeCover !== null)}
         title={
           sheet === 'workspaces'
             ? 'Your workspace'
@@ -1655,7 +1793,13 @@ function ConnectApp() {
                         : (thread?.title ?? 'Conversation')
         }
         close={() => {
-          if (!busy) setSheet(null);
+          if (!busy) {
+            if (sheet === 'cover') {
+              coverRequestId.current++;
+              setCoverRequest(null);
+            }
+            setSheet(null);
+          }
         }}
       >
         {!!error && (
@@ -1937,42 +2081,45 @@ function ConnectApp() {
             />
           </>
         )}
-        {sheet === 'cover' && (
+        {sheet === 'cover' && activeCover && (
           <>
+            <Badge
+              text={
+                activeCover.context.target === 'published'
+                  ? 'Published programme'
+                  : 'Draft programme'
+              }
+            />
+            <Text style={s.muted}>{formatDay(activeCover.context.session.date)}</Text>
             <Text style={s.muted}>
-              Only available staff approved for this role and group are listed.
+              Only available staff approved for this role and group are listed.{' '}
+              {activeCover.context.target === 'published'
+                ? 'This updates cover on the published programme.'
+                : 'This saves cover to the draft. Publish the programme to share it with staff.'}
             </Text>
-            {busy ? (
+            {activeCover.error ? (
+              <Text accessibilityRole="alert" style={s.danger}>
+                {activeCover.error}
+              </Text>
+            ) : activeCover.candidates === null ? (
               <ActivityIndicator color={palette.green} />
-            ) : !candidates.length ? (
+            ) : !activeCover.candidates.length ? (
               <Empty
                 title="No suitable cover available"
                 detail="Contact management to resolve the staffing gap."
               />
             ) : (
-              candidates.map((staff) => (
+              activeCover.candidates.map((staff) => (
                 <Card key={staff.id}>
                   <Text style={s.h3}>{staff.name}</Text>
                   <Button
-                    label="Assign cover"
-                    disabled={busy}
-                    onPress={async () => {
-                      if (!session || !coverSlot) return;
-                      if (
-                        await mutate(
-                          {
-                            type: 'cover.assign',
-                            sessionId: session.id,
-                            itemId: coverSlot.itemId,
-                            slotId: coverSlot.slotId,
-                            staffId: staff.id,
-                            expectedVersion: session.version,
-                          },
-                          'Cover assigned. Check the updated confirmation status.',
-                        )
-                      )
-                        setSheet(null);
-                    }}
+                    label={
+                      activeCover.context.target === 'published'
+                        ? 'Assign cover'
+                        : 'Save draft cover'
+                    }
+                    disabled={busy || !staffingOpen(activeCover.context.session)}
+                    onPress={() => void assignCover(staff.id)}
                   />
                 </Card>
               ))

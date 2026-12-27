@@ -103,9 +103,19 @@ Together, the operator confirmation, provider state and API responses verify rea
 
 The updated Add Staff flow, separate availability and arrival values, and published-programme staffing controls were verified in [PR #6](https://github.com/kazshh786/amf-connect/pull/6). All three jobs in [CI run 52108558576](https://github.com/kazshh786/amf-connect/actions/runs/52108558576) passed: 92 backend/domain/delivery checks, thirteen browser workflows and eight native checks, plus both native exports and the production-container integration. The source head `9e900fc` was merged at `8cda19c`.
 
-The private rollout completed on **27 December 2026 at 12:32:29 UTC**. Both the API and scheduler now run `amf-connect-staging:9e900fc`, image ID `sha256:8b43bd385a4bd78aa93ec55a57be8b76e9792b3dae51ffff4511af7523ee9ef8`, built from that verified source on the VPS. The previous `4e323c5` containers are retained stopped under names ending in `-before-9e900fc` for rollback.
+That private rollout completed on **27 December 2026 at 12:32:29 UTC**. It applied `amf-connect-staging:9e900fc`, image ID `sha256:8b43bd385a4bd78aa93ec55a57be8b76e9792b3dae51ffff4511af7523ee9ef8`, to both the API and scheduler, using the verified source built on the VPS. The previous `4e323c5` containers were retained stopped under names ending in `-before-9e900fc` for rollback.
 
 The protected environment file's hash was unchanged. Post-update checks returned readiness HTTP 200, unauthenticated bootstrap HTTP 401 and portal HTTP 200. The API still publishes only `127.0.0.1:5100`; the HTTPS origin, HSTS, HTTPS upgrade CSP directive, production mode, required administrator MFA and disabled loopback-preview setting are preserved. Live delivery and invitations remain disabled. This update made no schema migration, public-site, DNS or KSOS change and did not publish the draft programme.
+
+## Native staffing and register update
+
+The follow-up correction in [PR #8](https://github.com/kazshh786/amf-connect/pull/8), application commit `ae314f5`, makes native staffing and role views follow the published programme and validates registers against its date, status and groups. All three jobs in [CI run 52110970047](https://github.com/kazshh786/amf-connect/actions/runs/52110970047) passed: 100 backend/domain/delivery/recovery Node checks, thirteen browser workflows, twelve native checks and twelve Python checks. Strict TypeScript, both native exports and the production-container integration also passed. These exports remain unsigned application bundles.
+
+The separate VPS image build succeeded at **12:49:59 UTC** on 27 December 2026. The private rollout completed at **12:50:59 UTC**, and both the API and scheduler now run **`amf-connect-staging:ae314f5`**, image ID `sha256:6691fbc093f97d1a30e232f6c38180fe506ad6f539565eaab11f01f1ff41a524`. The API is healthy and the scheduler is running. The previous `9e900fc` containers are retained stopped under names ending in `-before-ae314f5` for rollback.
+
+Readiness returned HTTP 200, unauthenticated bootstrap HTTP 401 and the portal HTTP 200. The protected environment hash and HTTPS headers are unchanged. The listener remains private at `127.0.0.1:5100`, and live delivery and invitations remain disabled. No schema migration, public-site, DNS or KSOS change accompanied this update.
+
+A fresh database read confirmed one version-one draft containing nine activities and 28 teaching slots, zero published programmes, zero outbox records and zero pupils. The operator's contact address and operating times are intact. The private programme remains unpublished; signed native distribution and physical-device checks remain pending.
 
 ## Backup and recovery status
 
@@ -113,7 +123,7 @@ The Supabase dashboard showed a managed physical backup from **27 December 2026 
 
 The [private recovery workflow](../deploy/staging/recovery.md) passed on **27 December 2026 at 12:38:24 UTC** with exit code zero. A fresh encrypted snapshot was restored into an isolated disposable PostgreSQL 17.12 container, and all eight tables and 31 rows matched the source manifest. Restricted-role access and restored RLS also passed. The matching 17.12 dump and restore tools replaced an older cached 17.10 image that had rejected the source's `pg_attver` attribute option. The helper now enforces a minimum of 17.12 within major 17 for the source, target and client tools.
 
-The final host check found no recovery containers left behind, the API healthy and the scheduler running on `9e900fc`, with only the private loopback port published. A fresh application read confirmed one working draft, no published programmes, eighteen groups, three subjects, one staff profile and no family records. See [verification.md](verification.md#backup-and-recovery-evidence) for the encrypted backup hash, exact image IDs and focused test evidence.
+The post-rehearsal host check found no recovery containers left behind, the API healthy and the scheduler running on the then-current `9e900fc` image, with only the private loopback port published. That application read confirmed one working draft, no published programmes, eighteen groups, three subjects, one staff profile and no family records. See [verification.md](verification.md#backup-and-recovery-evidence) for the encrypted backup hash, exact image IDs and focused test evidence. The later `ae314f5` application update did not rerun or change this recovery evidence.
 
 This rehearsal covers the application schema and preserved account UUID links. Supabase Auth/MFA recovery and off-host recovery remain unverified. The encrypted file and key remain local to the VPS; off-host retention, separate key escrow and an automatic application-backup schedule have not been established.
 
