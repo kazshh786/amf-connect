@@ -9,7 +9,7 @@ import path from 'node:path';
 import { isIP } from 'node:net';
 import { Store, type StoreOptions } from './store.js';
 import { DomainError, ensure, type Account } from './types.js';
-import { actorFor, isAdmin, canTeach, scopedBootstrap } from './access.js';
+import { actorFor, isAdmin, canTeach, scopedBootstrap, sessionForTarget } from './access.js';
 import { commandSchema } from './validation.js';
 import { executeCommand } from './service.js';
 import { registerAccountRoutes, type IdentityAdmin } from './accounts.js';
@@ -299,7 +299,7 @@ export async function buildApp(options: AppOptions = {}) {
     allowAccountInvites: options.allowAccountInvites,
     identityAdmin: options.identityAdmin,
   });
-  app.get<{ Params: { id: string }; Querystring: { mode?: string } }>(
+  app.get<{ Params: { id: string }; Querystring: { mode?: string; target?: string } }>(
     '/v1/sessions/:id/coverage',
     { preHandler: authenticate },
     async (req) => {
@@ -307,10 +307,7 @@ export async function buildApp(options: AppOptions = {}) {
         account = state.accounts.find((a) => a.id === req.amfAccount!.id)!;
       const actor = actorFor(state, account);
       ensure(actor.roles.includes('teacher') || isAdmin(actor), 403, 'Staff access is required.');
-      const session = (isAdmin(actor) ? state.sessions : state.publishedSessions).find(
-        (s) => s.id === req.params.id,
-      );
-      ensure(session, 404, 'Session was not found.');
+      const session = sessionForTarget(state, actor, req.params.id, req.query.target);
       ensure(
         !req.query.mode || ['planned', 'live'].includes(req.query.mode),
         422,
@@ -342,32 +339,30 @@ export async function buildApp(options: AppOptions = {}) {
       };
     },
   );
-  app.get<{ Params: { id: string }; Querystring: { itemId: string; slotId: string } }>(
-    '/v1/sessions/:id/cover',
-    { preHandler: authenticate },
-    async (req) => {
-      const state = await store.read(),
-        actor = actorFor(
-          state,
-          state.accounts.find((a) => a.id === req.amfAccount!.id)!,
-        );
-      ensure(isAdmin(actor), 403, 'Administrator access is required.');
-      const session = state.sessions.find((s) => s.id === req.params.id);
-      ensure(session, 404, 'Session was not found.');
-      ensure(
-        typeof req.query.itemId === 'string' && typeof req.query.slotId === 'string',
-        422,
-        'Choose an activity and staffing slot.',
+  app.get<{
+    Params: { id: string };
+    Querystring: { itemId: string; slotId: string; target?: string };
+  }>('/v1/sessions/:id/cover', { preHandler: authenticate }, async (req) => {
+    const state = await store.read(),
+      actor = actorFor(
+        state,
+        state.accounts.find((a) => a.id === req.amfAccount!.id)!,
       );
-      const item = session.items.find((i) => i.id === req.query.itemId);
-      ensure(
-        item?.slots.some((s) => s.id === req.query.slotId),
-        404,
-        'Staffing slot was not found.',
-      );
-      return { staff: coverCandidates(session, req.query.itemId, req.query.slotId, state.staff) };
-    },
-  );
+    ensure(isAdmin(actor), 403, 'Administrator access is required.');
+    const session = sessionForTarget(state, actor, req.params.id, req.query.target);
+    ensure(
+      typeof req.query.itemId === 'string' && typeof req.query.slotId === 'string',
+      422,
+      'Choose an activity and staffing slot.',
+    );
+    const item = session.items.find((i) => i.id === req.query.itemId);
+    ensure(
+      item?.slots.some((s) => s.id === req.query.slotId),
+      404,
+      'Staffing slot was not found.',
+    );
+    return { staff: coverCandidates(session, req.query.itemId, req.query.slotId, state.staff) };
+  });
   await registerDeliveryWebhook(
     app,
     store,

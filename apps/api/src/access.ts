@@ -17,6 +17,24 @@ export const canTeach = (a: Actor, groupId: string) =>
   isAdmin(a) || (a.roles.includes('teacher') && a.groupIds.includes(groupId));
 export const ownsChild = (a: Actor, studentId: string) =>
   a.roles.includes('parent') && a.childIds.includes(studentId);
+export function sessionForTarget(s: State, a: Actor, sessionId: string, target?: string): Session {
+  ensure(
+    target === undefined || target === 'working' || target === 'published',
+    422,
+    'Choose the working or published programme.',
+  );
+  const selected = target ?? (isAdmin(a) ? 'working' : 'published');
+  ensure(
+    selected !== 'working' || isAdmin(a),
+    403,
+    'Administrator access is required for the working programme.',
+  );
+  const session = (selected === 'working' ? s.sessions : s.publishedSessions).find(
+    (session) => session.id === sessionId,
+  );
+  ensure(session, 404, 'Session was not found.');
+  return session;
+}
 export function actorFor(s: State, account: Account): Actor {
   ensure(account.active, 403, 'Your AMF account is inactive.');
   const today = new Intl.DateTimeFormat('en-CA', {
@@ -167,6 +185,7 @@ export function scopedBootstrap(s: State, account: Account, demo: boolean): Boot
     staff,
     students,
     sessions,
+    ...(admin ? { publishedSessions: s.publishedSessions } : {}),
     attendance: s.attendance.filter(
       (r) => admin || canTeach(a, r.groupId) || childIds.has(r.studentId),
     ),

@@ -249,17 +249,49 @@ export default function Accounts(p: ViewProps) {
   );
 }
 
+export function StaffAccountForm({ p }: { p: ViewProps }) {
+  const active = useRef(true);
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
+  return (
+    <div className="stack">
+      <Warning>
+        Creating a teacher account also adds a staff profile. Review their responsibilities,
+        teaching approvals and safeguarding in Staff & cover before assigning duties. Invitations
+        are a separate action in Accounts.
+      </Warning>
+      <AccountForm
+        p={p}
+        initialRoles={['teacher']}
+        save={async (account, version) => {
+          await p.client.saveAccount(account, version);
+          if (!active.current) return;
+          await p.refresh();
+          if (active.current) p.close();
+        }}
+      />
+    </div>
+  );
+}
+
 function AccountForm({
   p,
   account,
   save,
+  initialRoles = [],
 }: {
   p: ViewProps;
   account?: AccountAdmin;
   save: (account: AccountAdmin, version?: number) => Promise<void>;
+  initialRoles?: Role[];
 }) {
-  const [admin, setAdmin] = useState(account?.roles.includes('admin') || false);
-  const [teacher, setTeacher] = useState(account?.roles.includes('teacher') || false);
+  const roles = account?.roles || initialRoles;
+  const [admin, setAdmin] = useState(roles.includes('admin'));
+  const [teacher, setTeacher] = useState(roles.includes('teacher'));
   return (
     <Form
       saveLabel={account ? 'Save account' : 'Create account'}
@@ -312,7 +344,7 @@ function AccountForm({
                 name="roles"
                 type="checkbox"
                 value={r}
-                defaultChecked={account?.roles.includes(r) || false}
+                defaultChecked={roles.includes(r)}
                 onChange={
                   r === 'admin'
                     ? (e) => setAdmin(e.target.checked)

@@ -1,6 +1,6 @@
 # AMF hosted environment — 27 December 2026
 
-The independent AMF Supabase project is initialized, and the web/API service and scheduler are running privately on the existing VPS. The dedicated database login and local service checks have passed. The first confirmed administrator identity is linked to an active administrator/teacher membership with access to all classes. A real sign-in, MFA enrolment and the operator’s private browser access route remain to be completed.
+The independent AMF Supabase project is initialized, and the web/API service and scheduler are running privately on the existing VPS. The dedicated database login and local service checks have passed. The first confirmed administrator identity is linked to an active administrator/teacher membership with access to all classes, and real private sign-in and TOTP MFA enrolment are now verified.
 
 ## Project
 
@@ -30,7 +30,7 @@ Supabase migration history records:
 
 The database contains the eight private application tables: `accounts`, `entities`, `metadata`, `outbox`, `push_devices`, `push_tickets`, `email_suppressions` and `webhook_events`.
 
-Only reference data was initially initialized: three subjects, four Urdu groups, four Arabic groups, Islamic Studies bands A1/A2/B1/B2/C1/C2/D1/D2/E1/E2, and the organisation settings. The initial post-start check found 22 reference entities and an empty outbox, before the first administrator and linked staff profile were created as recorded below. No pupils, invoices or schedules have been loaded. The settings retain the application's provisional 10:00–13:00 times and `office@example.invalid` contact address; configure the actual values before publication.
+Only reference data was initially initialized: three subjects, four Urdu groups, four Arabic groups, Islamic Studies bands A1/A2/B1/B2/C1/C2/D1/D2/E1/E2, and the organisation settings. The initial post-start check found 22 reference entities and an empty outbox, before the first administrator and linked staff profile were created as recorded below. The operator subsequently supplied the real contact address, operating hours and first Sunday timetable. Those settings and an unpublished nine-activity programme are now saved through the application's validated commands. Quran uses the four Arabic groups; both Islamic Studies blocks use the ten Tarbiyah bands; Urdu uses its four groups. Teaching duties remain unassigned, supervision requirements await review, and no family roster was imported by this setup. The draft was not published and no messages were queued. Private timetable details are retained in the application rather than this public deployment record.
 
 ## Verification completed
 
@@ -83,7 +83,7 @@ The following checks passed after startup:
 | Scheduler cycle                              | Zero reminders queued; zero messages processed; delivery disabled |
 | Existing unrelated containers                | Still running; their existing health checks remained healthy      |
 
-The scheduler runs automation and delivery processing sequentially with a 60-second interval. The legacy Compose and systemd examples are alternatives, not additional jobs to install alongside it. These local HTTP checks establish service readiness; they do not establish browser access, an HTTPS gateway or a real end-user sign-in. See [operations.md](operations.md) for the credential and release gates.
+The scheduler runs automation and delivery processing sequentially with a 60-second interval. The legacy Compose and systemd examples are alternatives, not additional jobs to install alongside it. These local HTTP checks establish service readiness. The subsequent private administrator sign-in is recorded below; an HTTPS application gateway has not been established. See [operations.md](operations.md) for the credential and release gates.
 
 ## Approved update and first administrator
 
@@ -91,14 +91,20 @@ After explicit operator approval for a brief private-service restart, image `amf
 
 The protected environment file was not changed. The configured HTTPS origin, HSTS and HTTPS upgrade CSP directive are preserved, and `AMF_LOOPBACK_PREVIEW=false` is enforced. The API still publishes only host loopback port 5100. Post-update checks again returned readiness 200, unauthenticated bootstrap 401 and portal 200; the API is healthy, the scheduler is running, and unrelated services remain running.
 
-The operator’s newly created, email-confirmed Supabase identity was matched to its actual UUID and email, then linked through the restricted runtime to an active `admin,teacher` membership with `allClasses=true`. Exactly one linked staff profile was created atomically. Its approved responsibilities/groups remain empty and safeguarding clearance remains false until actual decisions are supplied. Identity/email matching was verified, no messages were queued, and no verified MFA factor exists yet. Personal account identifiers are omitted from this public record.
+The operator’s newly created, email-confirmed Supabase identity was matched to its actual UUID and email, then linked through the restricted runtime to an active `admin,teacher` membership with `allClasses=true`. Exactly one linked staff profile was created atomically. Its approved responsibilities/groups remain empty and safeguarding clearance remains false until actual decisions are supplied. Identity/email matching was verified and no messages were queued. Personal account identifiers are omitted from this public record.
+
+### First administrator access verified
+
+On 27 December 2026, the operator confirmed entry to the workspace after following the Termius private-forwarding instructions. A fresh provider check recorded sign-in at **12:03:31 UTC** and a TOTP factor with status `verified`, updated at **12:04:10 UTC**. The confirmed identity remained linked to the active administrator/teacher membership with access to all classes. Scoped API logs showed bootstrap returning HTTP 403 before MFA, followed by two HTTP 200 responses after MFA.
+
+Together, the operator confirmation, provider state and API responses verify real private access and MFA for the first administrator. Separate teacher and parent logins, their deployed access boundaries, and native-device access still require their own checks. Public signup, invitations and external delivery remain disabled.
 
 ## Remaining access and deployment work
 
-1. Establish and verify an actual private browser access route while retaining the host loopback listener. The example public Nginx vhost is not a private staging gate. This repository's GitHub workflow verifies builds; it does not deploy them.
-2. Complete the existing administrator’s real sign-in and MFA enrolment. The preferred Chrome review route uses an SSH local forward and preserves the current HTTPS settings; password sign-in requires no new redirect callback. Public signup remains disabled.
-3. Verify deployed role boundaries with authorised test accounts and rehearse a backup restore before loading family records. Database transport verification and local HTTP readiness do not replace these checks.
-4. Configure the actual organisation contact details and Sunday defaults, and complete the existing site's brand, content and redirect inventory before any root-domain migration.
-5. Configure the AMF sender and test authorised delivery separately. Native signing, app-store release and physical-device notification checks remain release work. Keep live delivery and invitations disabled until their integration checks are authorised and complete.
+1. Verify deployed teacher and parent role boundaries with authorised test accounts and rehearse a backup restore before loading family records. The completed administrator sign-in does not replace these checks.
+2. Obtain the staff, pupil and guardian rosters, review teaching eligibility and supervision requirements, and allocate the saved draft programme. Operating times, the contact address and the first Sunday timetable have been supplied and configured.
+3. Complete the original site's brand, content and redirect inventory before any root-domain migration. The exact WordPress document root has been identified, but read access was denied, so asset and content migration remain pending.
+4. Configure the AMF sender and test authorised delivery separately. Native signing, app-store release and physical-device notification checks remain release work. Keep live delivery and invitations disabled until their integration checks are authorised and complete.
+5. Establish and verify the HTTPS application gateway before public release, while retaining the private API listener. The example public Nginx vhost is not a private staging gate. This repository's GitHub workflow verifies builds; it does not deploy them.
 
 See [operations.md](operations.md) for the runbook and [verification.md](verification.md) for the application test evidence and release boundaries.

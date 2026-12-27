@@ -261,6 +261,7 @@ export const commandSchema = z.discriminatedUnion('type', [
       slotId: id,
       staffId: id,
       expectedVersion: z.number().int().positive(),
+      target: z.enum(['working', 'published']).optional(),
     })
     .strict(),
   z

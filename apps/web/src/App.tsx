@@ -532,12 +532,23 @@ function AuthenticatedApp({ config }: { config: AppConfig }) {
       window.scrollTo({ top: 0, behavior: 'instant' });
     }
   };
+  const visibleSessions =
+    role !== 'admin' && data.actor.roles.includes('admin')
+      ? data.publishedSessions || data.sessions.filter((s) => s.status !== 'draft')
+      : data.sessions;
+  const selectedSession =
+    visibleSessions.find((s) => s.id === sessionId) ||
+    (role !== 'admin'
+      ? [...visibleSessions]
+          .sort((a, b) => a.date.localeCompare(b.date))
+          .find((s) => s.date >= today()) || visibleSessions.at(-1)
+      : null);
   const props: ViewProps = {
-    data,
+    data: visibleSessions === data.sessions ? data : { ...data, sessions: visibleSessions },
     config,
     role,
     client,
-    session: data.sessions.find((s) => s.id === sessionId) || null,
+    session: selectedSession || null,
     setSessionId,
     refresh,
     commit,

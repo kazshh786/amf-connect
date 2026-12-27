@@ -313,7 +313,8 @@ export function executeCommand(s: State, account: Account, command: Command, dem
       break;
     }
     case 'response.save': {
-      const session = lookup(s.sessions, command.sessionId);
+      const session = lookup(s.sessions, command.sessionId),
+        published = s.publishedSessions.find((x) => x.id === session.id);
       ensure(
         isAdmin(actor) || ownsStaff(s, actor, command.staffId),
         403,
@@ -329,12 +330,7 @@ export function executeCommand(s: State, account: Account, command: Command, dem
         422,
         'This Sunday session is closed.',
       );
-      if (!isAdmin(actor))
-        ensure(
-          s.publishedSessions.some((x) => x.id === session.id),
-          403,
-          'This session is not published.',
-        );
+      if (!isAdmin(actor)) ensure(published, 403, 'This session is not published.');
       const response: StaffResponse = {
         availability: command.response.availability,
         arrival: command.response.arrival,
@@ -342,8 +338,7 @@ export function executeCommand(s: State, account: Account, command: Command, dem
         ...(command.response.note ? { note: command.response.note } : {}),
       };
       if (!demo && !isAdmin(actor) && response.arrival === 'checked_in')
-        ensure(session.date === todayLondon(), 422, 'Check in on the day of your session.');
-      if (response.availability === 'unavailable') response.arrival = 'not_arrived';
+        ensure(published?.date === todayLondon(), 422, 'Check in on the day of your session.');
       const previous = session.responses[command.staffId];
       const comparable = (r: StaffResponse | undefined) =>
         r
@@ -382,7 +377,9 @@ export function executeCommand(s: State, account: Account, command: Command, dem
     }
     case 'cover.assign': {
       requireAdmin(actor);
-      const session = lookup(s.sessions, command.sessionId);
+      const working = lookup(s.sessions, command.sessionId),
+        target = command.target ?? 'working',
+        session = target === 'published' ? lookup(s.publishedSessions, command.sessionId) : working;
       sessionVersion(session, command.expectedVersion);
       ensure(
         !['cancelled', 'completed'].includes(session.status),
@@ -397,14 +394,35 @@ export function executeCommand(s: State, account: Account, command: Command, dem
         422,
         'This person is unavailable, ineligible, or already assigned at that time.',
       );
-      slot.staffId = command.staffId;
-      bump(session);
-      const published = s.publishedSessions.find((x) => x.id === session.id);
-      if (session.status === 'published' && published)
-        upsert(s.publishedSessions, structuredClone(session));
+      if (target === 'published') {
+        const workingItem = working.items.find((i) => i.id === item.id),
+          workingSlot = workingItem?.slots.find((s) => s.id === slot.id);
+        // Carry a live replacement into an unchanged duty, never over an intentional draft edit.
+        if (
+          working.date === session.date &&
+          workingItem?.start === item.start &&
+          workingItem.end === item.end &&
+          workingSlot?.role === slot.role &&
+          workingSlot.groupId === slot.groupId &&
+          workingSlot.staffId === slot.staffId
+        )
+          workingSlot.staffId = command.staffId;
+        slot.staffId = command.staffId;
+        // Invalidate both views so a stale draft save cannot undo the live replacement.
+        const nextVersion = Math.max(working.version, session.version) + 1;
+        working.version = nextVersion;
+        session.version = nextVersion;
+      } else {
+        slot.staffId = command.staffId;
+        if (command.target === 'working') session.status = 'draft';
+        bump(session);
+        const published = s.publishedSessions.find((x) => x.id === session.id);
+        if (session.status === 'published' && published)
+          upsert(s.publishedSessions, structuredClone(session));
+      }
       const staff = lookup(s.staff, command.staffId),
         recipient = lookup(s.accounts, staff.userId);
-      if (session.status === 'published')
+      if (target === 'published' || session.status === 'published')
         queueDelivery(
           s,
           recipient,
