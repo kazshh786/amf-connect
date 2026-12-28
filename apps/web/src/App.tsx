@@ -3,7 +3,14 @@ import Accounts from './Accounts';
 import Curriculum, { SessionLessonPlans } from './Curriculum';
 import SundayCalendar, { StaffCalendarPanel } from './SundayCalendar';
 import { calendarProgrammes, sundayForDate } from './sunday-calendar-model';
-import { SignInForm, PasswordSetup } from './AuthForms';
+import { SignInForm, PasswordSetup, SignInHelp } from './AuthForms';
+import {
+  TutorialProvider,
+  TutorialWelcome,
+  TutorialHelpButton,
+  TutorialCoach,
+  TutorialHub,
+} from './Onboarding';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
@@ -491,6 +498,7 @@ function AuthenticatedApp({ config }: { config: AppConfig }) {
             Your account is provided by the Madrassa. Contact the administration team if you need
             access.
           </p>
+          <SignInHelp />
           <a className="text-link" href="/">
             Return to the website
           </a>
@@ -605,6 +613,7 @@ function AuthenticatedApp({ config }: { config: AppConfig }) {
             { label: 'Announcements', icon: Bell },
             { label: 'Messages', icon: MessageCircle },
           ];
+  nav.push({ label: 'Help & tutorials', icon: CircleHelp });
   const navigate = (next: string) => {
     if (nav.some((n) => n.label === next)) {
       if (!calendarDock.wide) calendarDock.setExpanded(false);
@@ -685,6 +694,7 @@ function AuthenticatedApp({ config }: { config: AppConfig }) {
   else if (view === 'Reports') content = <Reports {...props} />;
   else if (view === 'Settings') content = <Settings {...props} />;
   else if (view === 'Accounts') content = <Accounts {...props} />;
+  else if (view === 'Help & tutorials') content = <TutorialHub />;
   else if (view === 'Calendar' || view === 'My timetable')
     content = <TimetablePage key={data.actor.id + ':' + role} {...props} />;
   const noticeCount = data.announcements.filter(
@@ -694,250 +704,284 @@ function AuthenticatedApp({ config }: { config: AppConfig }) {
       !a.acknowledgedBy.includes(data.actor.id),
   ).length;
   return (
-    <div
-      className={`app-shell ${role !== 'parent' ? `has-calendar ${calendarDock.expanded ? 'calendar-expanded' : 'calendar-collapsed'}` : ''}`}
+    <TutorialProvider
+      key={data.actor.id + ':' + role}
+      accountId={data.actor.id}
+      role={role}
+      view={view}
+      onNavigate={navigate}
+      availableViews={nav.map((item) => item.label)}
+      suspended={!!modal || menu || (!calendarDock.wide && calendarDock.expanded)}
+      contactEmail={data.settings.contactEmail}
+      teachingAdmin={
+        data.actor.allClasses &&
+        data.actor.roles.includes('admin') &&
+        data.actor.roles.includes('teacher')
+      }
     >
-      <a href="#main-content" className="skip-link">
-        Skip to content
-      </a>
-      {menu && (
-        <button
-          className="mobile-backdrop"
-          aria-label="Close navigation"
-          onClick={() => setMenu(false)}
-        />
-      )}
-      <aside className={`sidebar ${menu ? 'open' : ''}`}>
-        <div className="sidebar-brand">
-          <Brand />
-          <Button
-            variant="ghost"
-            className="close-menu"
-            aria-label="Close menu"
-            onClick={() => setMenu(false)}
-          >
-            <X size={20} />
-          </Button>
-        </div>
-        <div className="workspace-switch">
-          <span className="eyebrow">Your workspace</span>
-          <label>
-            <span className="workspace-icon">
-              {role === 'admin' ? (
-                <ShieldCheck size={18} />
-              ) : role === 'teacher' ? (
-                <GraduationCap size={18} />
-              ) : (
-                <Users size={18} />
-              )}
-            </span>
-            <select
-              aria-label="Workspace"
-              value={role}
-              onChange={(e) => {
-                setRole(e.target.value as Role);
-                setCurriculumIntent(null);
-                setView('Overview');
-                setMenu(false);
-              }}
-            >
-              {data.actor.roles.map((r) => (
-                <option value={r} key={r}>
-                  {display(r)} workspace
-                </option>
-              ))}
-            </select>
-            <ChevronDown size={14} />
-          </label>
-        </div>
-        <nav aria-label="Workspace navigation">
-          <span className="nav-label">MADRASSA</span>
-          {nav.map(({ label, icon: Icon }) => (
-            <button
-              key={label}
-              className={view === label ? 'active' : ''}
-              aria-current={view === label ? 'page' : undefined}
-              onClick={() => navigate(label)}
-            >
-              <Icon size={18} strokeWidth={1.7} />
-              <span>{label}</span>
-              {label === 'Overview' && <span className="nav-dot" />}
-            </button>
-          ))}
-        </nav>
-        <div className="sidebar-foot">
-          <span className="avatar">{initials(data.actor.name)}</span>
-          <div>
-            <b>{data.actor.name}</b>
-            <small>{data.actor.allClasses ? 'All-class access' : `${display(role)} account`}</small>
-          </div>
+      <div
+        className={`app-shell ${role !== 'parent' ? `has-calendar ${calendarDock.expanded ? 'calendar-expanded' : 'calendar-collapsed'}` : ''}`}
+      >
+        <a href="#main-content" className="skip-link">
+          Skip to content
+        </a>
+        {menu && (
           <button
-            aria-label="Sign out"
-            onClick={async () => {
-              if (supabase) await supabase.auth.signOut();
-              else location.href = '/';
-            }}
-          >
-            <LogOut size={17} />
-          </button>
-        </div>
-      </aside>
-      <div className="workspace-main">
-        <header className="app-topbar">
-          <div className="inline-actions">
+            className="mobile-backdrop"
+            aria-label="Close navigation"
+            onClick={() => setMenu(false)}
+          />
+        )}
+        <aside className={`sidebar ${menu ? 'open' : ''}`}>
+          <div className="sidebar-brand">
+            <Brand />
             <Button
-              className="menu-toggle"
               variant="ghost"
-              aria-label="Open navigation"
-              onClick={() => {
-                if (!calendarDock.wide) calendarDock.setExpanded(false);
-                setMenu(true);
-              }}
+              className="close-menu"
+              aria-label="Close menu"
+              onClick={() => setMenu(false)}
             >
-              <Menu size={22} />
+              <X size={20} />
             </Button>
-            <span className="breadcrumb">
-              Madrassa <span>/</span> {view}
-            </span>
           </div>
-          <div className="topbar-right">
-            {role !== 'parent' && (
-              <Button
-                small
-                className="calendar-toggle"
-                aria-label={
-                  calendarDock.expanded ? 'Close Sunday calendar' : 'Open Sunday calendar'
-                }
-                aria-expanded={calendarDock.expanded}
-                aria-controls="sunday-calendar-panel"
-                onClick={() => {
+          <div className="workspace-switch" data-tutorial-anchor="workspace">
+            <span className="eyebrow">Your workspace</span>
+            <label>
+              <span className="workspace-icon">
+                {role === 'admin' ? (
+                  <ShieldCheck size={18} />
+                ) : role === 'teacher' ? (
+                  <GraduationCap size={18} />
+                ) : (
+                  <Users size={18} />
+                )}
+              </span>
+              <select
+                aria-label="Workspace"
+                value={role}
+                onChange={(e) => {
+                  setRole(e.target.value as Role);
+                  setCurriculumIntent(null);
+                  setView('Overview');
                   setMenu(false);
-                  calendarDock.setExpanded(!calendarDock.expanded);
                 }}
               >
-                <PanelRight size={17} /> <span>Sunday calendar</span>
-              </Button>
-            )}
-            <div className={`live-sync ${liveError ? 'stale' : ''}`}>
-              <span
-                title={
-                  lastUpdated
-                    ? `Last updated ${lastUpdated.toLocaleTimeString('en-GB', { timeZone: 'Europe/London' })}`
-                    : 'Loading updates'
-                }
-              >
-                <i />
-                {liveError
-                  ? 'Updates paused'
-                  : lastUpdated
-                    ? `Updated ${lastUpdated.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' })}`
-                    : 'Connecting'}
-              </span>
-              <Button
-                variant="ghost"
-                small
-                aria-label="Refresh workspace"
-                disabled={refreshing}
-                onClick={backgroundRefresh}
-              >
-                <RefreshCw size={14} className={refreshing ? 'spin' : ''} />
-              </Button>
-            </div>
-            <span className="topbar-date">
-              {new Date().toLocaleDateString('en-GB', {
-                weekday: 'short',
-                day: 'numeric',
-                month: 'short',
-                timeZone: 'Europe/London',
-              })}
-            </span>
-            <button
-              className="notification-button"
-              aria-label={`Announcements${noticeCount ? `, ${noticeCount} awaiting acknowledgement` : ''}`}
-              onClick={() => navigate(role === 'admin' ? 'Communications' : 'Announcements')}
-            >
-              <Bell size={19} />
-              {noticeCount > 0 && <i>{noticeCount}</i>}
-            </button>
-            <span className="avatar small">{initials(data.actor.name)}</span>
-          </div>
-        </header>
-        {config.demo && (
-          <div className="demo-banner">
-            <span>
-              <strong>Demonstration workspace</strong> · Fictional records, saved to this demo
-              environment.
-            </span>
-            <label>
-              View as{' '}
-              <select
-                aria-label="Demo identity"
-                value={demoId}
-                onChange={(e) => switchDemo(e.target.value)}
-              >
-                {config.demoAccounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name} · {a.roles.map(display).join(' + ')}
+                {data.actor.roles.map((r) => (
+                  <option value={r} key={r}>
+                    {display(r)} workspace
                   </option>
                 ))}
               </select>
+              <ChevronDown size={14} />
             </label>
           </div>
-        )}
-        <main id="main-content" className="page-content" tabIndex={-1}>
-          {liveError && (
-            <div className="notice" role="status">
-              {liveError}
+          <nav aria-label="Workspace navigation" data-tutorial-anchor="navigation">
+            <span className="nav-label">MADRASSA</span>
+            {nav.map(({ label, icon: Icon }) => (
+              <button
+                key={label}
+                className={view === label ? 'active' : ''}
+                aria-current={view === label ? 'page' : undefined}
+                onClick={() => navigate(label)}
+              >
+                <Icon size={18} strokeWidth={1.7} />
+                <span>{label}</span>
+                {label === 'Overview' && <span className="nav-dot" />}
+              </button>
+            ))}
+          </nav>
+          <div className="sidebar-foot" data-tutorial-anchor="profile">
+            <span className="avatar">{initials(data.actor.name)}</span>
+            <div>
+              <b>{data.actor.name}</b>
+              <small>
+                {data.actor.allClasses ? 'All-class access' : `${display(role)} account`}
+              </small>
             </div>
-          )}
-          {error && (
-            <div className="notice danger global-error" role="alert">
-              <span>{error}</span>
-              <Button variant="ghost" small aria-label="Dismiss error" onClick={() => setError('')}>
-                <X size={16} />
+            <button
+              aria-label="Sign out"
+              onClick={async () => {
+                if (supabase) await supabase.auth.signOut();
+                else location.href = '/';
+              }}
+            >
+              <LogOut size={17} />
+            </button>
+          </div>
+        </aside>
+        <div className="workspace-main">
+          <header className="app-topbar">
+            <div className="inline-actions">
+              <Button
+                className="menu-toggle"
+                variant="ghost"
+                aria-label="Open navigation"
+                onClick={() => {
+                  if (!calendarDock.wide) calendarDock.setExpanded(false);
+                  setMenu(true);
+                }}
+              >
+                <Menu size={22} />
               </Button>
+              <span className="breadcrumb">
+                Madrassa <span>/</span> {view}
+              </span>
+            </div>
+            <div className="topbar-right">
+              <div className="tutorial-help-slot" data-tutorial-anchor="help">
+                <TutorialHelpButton />
+              </div>
+              {role !== 'parent' && (
+                <Button
+                  small
+                  className="calendar-toggle"
+                  aria-label={
+                    calendarDock.expanded ? 'Close Sunday calendar' : 'Open Sunday calendar'
+                  }
+                  aria-expanded={calendarDock.expanded}
+                  aria-controls="sunday-calendar-panel"
+                  onClick={() => {
+                    setMenu(false);
+                    calendarDock.setExpanded(!calendarDock.expanded);
+                  }}
+                >
+                  <PanelRight size={17} /> <span>Sunday calendar</span>
+                </Button>
+              )}
+              <div className={`live-sync ${liveError ? 'stale' : ''}`}>
+                <span
+                  title={
+                    lastUpdated
+                      ? `Last updated ${lastUpdated.toLocaleTimeString('en-GB', { timeZone: 'Europe/London' })}`
+                      : 'Loading updates'
+                  }
+                >
+                  <i />
+                  {liveError
+                    ? 'Updates paused'
+                    : lastUpdated
+                      ? `Updated ${lastUpdated.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' })}`
+                      : 'Connecting'}
+                </span>
+                <Button
+                  variant="ghost"
+                  small
+                  aria-label="Refresh workspace"
+                  data-tutorial-anchor="refresh"
+                  disabled={refreshing}
+                  onClick={backgroundRefresh}
+                >
+                  <RefreshCw size={14} className={refreshing ? 'spin' : ''} />
+                </Button>
+              </div>
+              <span className="topbar-date">
+                {new Date().toLocaleDateString('en-GB', {
+                  weekday: 'short',
+                  day: 'numeric',
+                  month: 'short',
+                  timeZone: 'Europe/London',
+                })}
+              </span>
+              <button
+                className="notification-button"
+                aria-label={`Announcements${noticeCount ? `, ${noticeCount} awaiting acknowledgement` : ''}`}
+                onClick={() => navigate(role === 'admin' ? 'Communications' : 'Announcements')}
+              >
+                <Bell size={19} />
+                {noticeCount > 0 && <i>{noticeCount}</i>}
+              </button>
+              <span className="avatar small">{initials(data.actor.name)}</span>
+            </div>
+          </header>
+          {config.demo && (
+            <div className="demo-banner">
+              <span>
+                <strong>Demonstration workspace</strong> · Fictional records, saved to this demo
+                environment.
+              </span>
+              <label>
+                View as{' '}
+                <select
+                  aria-label="Demo identity"
+                  value={demoId}
+                  onChange={(e) => switchDemo(e.target.value)}
+                >
+                  {config.demoAccounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name} · {a.roles.map(display).join(' + ')}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
           )}
-          {content}
-        </main>
-        <footer className="app-footer">
-          <span>Al Mahdi Foundation</span>
-          <span>With care, for our community.</span>
-        </footer>
-      </div>
-      {role !== 'parent' && (
-        <StaffCalendarPanel
-          key={data.actor.id + ':' + role}
-          p={props}
-          expanded={calendarDock.expanded}
-          onExpandedChange={calendarDock.setExpanded}
-        />
-      )}
-      {modal && (
-        <Modal
-          key={modal.key}
-          title={modal.title}
-          description={modal.description}
-          onClose={() => setModal(null)}
-        >
-          {error && (
-            <div className="notice danger modal-error" role="alert">
-              {error}
-            </div>
-          )}
-          {modal.body}
-        </Modal>
-      )}
-      {toast && (
-        <div className="toast" role="status">
-          <CheckCheck size={18} />
-          {toast}
-          <button aria-label="Dismiss notification" onClick={() => setToast('')}>
-            <X size={15} />
-          </button>
+          <main
+            id="main-content"
+            className="page-content"
+            tabIndex={-1}
+            data-tutorial-anchor="page"
+          >
+            <TutorialWelcome />
+            <TutorialCoach />
+            {liveError && (
+              <div className="notice" role="status">
+                {liveError}
+              </div>
+            )}
+            {error && (
+              <div className="notice danger global-error" role="alert">
+                <span>{error}</span>
+                <Button
+                  variant="ghost"
+                  small
+                  aria-label="Dismiss error"
+                  onClick={() => setError('')}
+                >
+                  <X size={16} />
+                </Button>
+              </div>
+            )}
+            {content}
+          </main>
+          <footer className="app-footer">
+            <span>Al Mahdi Foundation</span>
+            <span>With care, for our community.</span>
+          </footer>
         </div>
-      )}
-    </div>
+        {role !== 'parent' && (
+          <StaffCalendarPanel
+            key={data.actor.id + ':' + role}
+            p={props}
+            expanded={calendarDock.expanded}
+            onExpandedChange={calendarDock.setExpanded}
+          />
+        )}
+        {modal && (
+          <Modal
+            key={modal.key}
+            title={modal.title}
+            description={modal.description}
+            onClose={() => setModal(null)}
+          >
+            {error && (
+              <div className="notice danger modal-error" role="alert">
+                {error}
+              </div>
+            )}
+            {modal.body}
+          </Modal>
+        )}
+        {toast && (
+          <div className="toast" role="status">
+            <CheckCheck size={18} />
+            {toast}
+            <button aria-label="Dismiss notification" onClick={() => setToast('')}>
+              <X size={15} />
+            </button>
+          </div>
+        )}
+      </div>
+    </TutorialProvider>
   );
 }
 function PublicSite({ config }: { config: AppConfig | null }) {

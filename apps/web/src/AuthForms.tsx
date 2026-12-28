@@ -3,6 +3,39 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { ArrowLeft, ArrowRight, GraduationCap, LockKeyhole } from 'lucide-react';
 import { Button, Field, Form } from './ui';
 
+export function SignInHelp() {
+  return (
+    <details className="sign-in-guide">
+      <summary>First time here? How to get started</summary>
+      <ol>
+        <li>
+          Ask the Madrassa administration team to create your account and link your teaching classes
+          or children. Use the email address they have registered for you.
+        </li>
+        <li>
+          If you have received an invitation, open its link and choose a password with at least 12
+          characters. Enter it again to confirm, then select{' '}
+          <strong>Set password and continue</strong>.
+        </li>
+        <li>
+          Sign in with your email and password. Administrators may also be asked to set up or enter
+          a code from their authenticator app.
+        </li>
+        <li>
+          Your workspace will show a welcome guide for your role. You can return to
+          <strong> Help &amp; tutorials</strong> at any time, or switch Workspace if your account
+          has more than one role.
+        </li>
+      </ol>
+      <p>
+        Already have an account? Use <strong>Forgot your password?</strong> to request a reset link.
+        If an invitation has expired, a child or class is missing, or you cannot complete sign-in,
+        contact the administration team. They can check your access.
+      </p>
+    </details>
+  );
+}
+
 export function SignInForm({
   supabase,
   providerError = '',

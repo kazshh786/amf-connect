@@ -703,6 +703,7 @@ export function StaffCalendarPanel({
       <dialog
         ref={drawer}
         id="sunday-calendar-panel"
+        data-tutorial-anchor="calendar"
         className="sunday-calendar-drawer"
         aria-labelledby="sunday-calendar-drawer-title"
         onCancel={(event) => {
@@ -726,6 +727,7 @@ export function StaffCalendarPanel({
     <aside
       ref={rail}
       id="sunday-calendar-panel"
+      data-tutorial-anchor="calendar"
       className={`sunday-calendar-rail ${expanded ? 'expanded' : 'collapsed'}`}
       aria-label="Sunday calendar panel"
     >

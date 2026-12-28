@@ -67,6 +67,14 @@ jobs:
           path: test-results/**/sunday-calendar-*.png
           if-no-files-found: ignore
           retention-days: 7
+      - name: Save onboarding review screenshots
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: onboarding-ui-review
+          path: test-results/**/onboarding-*.png
+          if-no-files-found: ignore
+          retention-days: 7
   native:
     runs-on: ubuntu-latest
     timeout-minutes: 15
