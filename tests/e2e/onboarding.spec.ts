@@ -273,6 +273,9 @@ test('contextual help pauses for real forms and reset changes tutorial progress 
   await expect(coach(page)).not.toBeVisible();
   await editor.getByRole('button', { name: 'Close dialog', exact: true }).click();
   await expect(coach(page)).toBeVisible();
+  await expect(
+    page.locator('main').getByRole('button', { name: 'New lesson plan', exact: true }),
+  ).toBeFocused();
   await coach(page).getByRole('button', { name: 'Pause tutorial', exact: true }).click();
   const saved = await progress(page, 'teacher', 'teacher');
   await openHub(page);
@@ -318,6 +321,7 @@ test('parent tutorial remains usable with keyboard, narrow screens and doubled t
   const originalSize = await next.evaluate((element) =>
     parseFloat(getComputedStyle(element).fontSize),
   );
+  await screenshot(page, info, 'onboarding-parent-phone');
   await page.addStyleTag({ content: ':root { font-size: 200% !important; }' });
   expect(
     await next.evaluate((element) => parseFloat(getComputedStyle(element).fontSize)),

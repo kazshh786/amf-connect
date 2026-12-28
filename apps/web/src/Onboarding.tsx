@@ -105,6 +105,24 @@ function focusHelpButton() {
   document.querySelector<HTMLButtonElement>('[data-tutorial-help-button]')?.focus();
 }
 
+function useNativeDialogOpen() {
+  const [open, setOpen] = useState(false);
+  useLayoutEffect(() => {
+    // Feature pages can own their forms locally, outside the app's shared modal state.
+    const update = () => setOpen(document.querySelector('dialog[open]') !== null);
+    const observer = new MutationObserver(update);
+    observer.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['open'],
+    });
+    update();
+    return () => observer.disconnect();
+  }, []);
+  return open;
+}
+
 /** Key the session internally as well as at the workspace boundary: roles never share progress. */
 export function TutorialProvider(props: TutorialProviderProps) {
   return (
@@ -117,6 +135,7 @@ export function TutorialProvider(props: TutorialProviderProps) {
 
 function TutorialSession(props: TutorialProviderProps) {
   const { accountId, role, view, onNavigate, availableViews } = props;
+  const nativeDialogOpen = useNativeDialogOpen();
   const allowedKey = availableViews.join('\u0000');
   const guides = useMemo(
     () =>
@@ -213,6 +232,7 @@ function TutorialSession(props: TutorialProviderProps) {
   };
   const context: TutorialContextValue = {
     ...props,
+    suspended: !!props.suspended || nativeDialogOpen,
     guides,
     quickStart,
     progress,
