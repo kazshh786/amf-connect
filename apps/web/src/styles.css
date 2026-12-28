@@ -633,6 +633,31 @@ input[type='time'] {
   flex: 1;
   min-width: 0;
 }
+.sign-in-guide {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+  padding: 0.625rem 0.875rem;
+  font: var(--type-body-large);
+  color: var(--ink);
+}
+.sign-in-guide summary {
+  min-height: 2.75rem;
+  align-content: center;
+  cursor: pointer;
+  font: var(--type-title-medium);
+}
+.sign-in-guide ol {
+  padding-inline-start: 1.5rem;
+  margin-block: 0.75rem;
+}
+.sign-in-guide li + li {
+  margin-top: 0.75rem;
+}
+.sign-in-guide p {
+  margin-top: 1rem;
+  font: inherit;
+}
 .page-heading {
   display: flex;
   align-items: flex-end;
