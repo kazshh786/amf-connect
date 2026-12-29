@@ -14,6 +14,7 @@ import { commandSchema } from './validation.js';
 import { executeCommand } from './service.js';
 import { registerLessonPlanFileRoutes } from './lesson-plans.js';
 import { registerAccountRoutes, type IdentityAdmin } from './accounts.js';
+import { registerMailboxRoutes, type MailboxOptions } from './mailbox.js';
 import { evaluateCoverage, coverCandidates } from '../../../packages/domain/sunday.mjs';
 import {
   registerDeliveryWebhook,
@@ -45,6 +46,7 @@ export interface AppOptions extends StoreOptions {
   trustedProxies?: string[] | false;
   rateLimitMax?: number;
   planFileQuotaBytes?: number;
+  mailbox?: MailboxOptions;
 }
 export function validateTrustedProxies(
   value: string[] | false = ['127.0.0.1', '::1'],
@@ -143,7 +145,20 @@ export async function buildApp(options: AppOptions = {}) {
             'req.body.password',
             'req.body.token',
             'req.body.account.authSubject',
+            'req.body.message',
+            'req.body.signature',
           ],
+          serializers: {
+            req(request) {
+              const url = String(request.url || '');
+              return {
+                method: request.method,
+                url: url.startsWith('/v1/mail') ? url.split('?')[0] : url,
+                hostname: request.hostname,
+                remoteAddress: request.ip,
+              };
+            },
+          },
         }
       : false,
     bodyLimit: 1024 * 512,
@@ -293,6 +308,7 @@ export async function buildApp(options: AppOptions = {}) {
     });
   });
   await registerLessonPlanFileRoutes(app, store, authenticate, options.planFileQuotaBytes);
+  await registerMailboxRoutes(app, store, authenticate, options.mailbox);
   await registerAccountRoutes(app, store, authenticate, {
     demo,
     production,

@@ -59,8 +59,9 @@ export class Store {
         new URL('../../../db/curriculum.sql', import.meta.url),
         'utf8',
       );
-      if (this.local) await this.local.exec(sql + '\n' + curriculum);
-      else await this.pool!.query(sql + '\n' + curriculum);
+      const mail = await readFile(new URL('../../../db/mail.sql', import.meta.url), 'utf8');
+      if (this.local) await this.local.exec(sql + '\n' + curriculum + '\n' + mail);
+      else await this.pool!.query(sql + '\n' + curriculum + '\n' + mail);
     }
     await this.transaction(async (q) => {
       await q("SELECT value FROM amf.metadata WHERE key='revision' FOR UPDATE");

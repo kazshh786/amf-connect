@@ -23,6 +23,7 @@ const views: Record<Role, string[]> = {
     'Communications',
     'Learning',
     'Messages',
+    'Email',
     'Reports',
     'Accounts',
     'Settings',
@@ -38,6 +39,7 @@ const views: Record<Role, string[]> = {
     'Availability & leave',
     'Announcements',
     'Messages',
+    'Email',
     'Help & tutorials',
   ],
   parent: [
@@ -179,4 +181,29 @@ test('parent task guidance covers absence, family links, homework and read ackno
   assert.match(words('parent', 'learning'), /homework instructions and due date/);
   assert.match(words('parent', 'announcements'), /I have read this/);
   assert.match(words('parent', 'calendar'), /not a live subscription/);
+});
+
+test('staff email guidance matches personal mailbox and honest sending boundaries', () => {
+  for (const role of ['admin', 'teacher'] as const) {
+    assert.equal(guideForPage(role, 'Email')?.id, `${role}-mail-inbox`);
+    assert.match(words(role, 'mail-connect'), /@almahdifoundation\.co\.uk/);
+    assert.match(
+      words(role, 'mail-connect'),
+      /does not give you access to another staff member’s inbox/,
+    );
+    assert.match(words(role, 'mail-connect'), /connection check does not send an email/);
+    assert.match(words(role, 'mail-inbox'), /Related messages in this folder/);
+    assert.match(words(role, 'mail-inbox'), /not a complete conversation across every folder/);
+    assert.match(words(role, 'mail-compose'), /Send email once/);
+    assert.match(words(role, 'mail-compose'), /connecting a mailbox does not enable sending/);
+    assert.match(words(role, 'mail-drafts-status'), /do not automatically synchronise/);
+    assert.match(words(role, 'mail-drafts-status'), /does not confirm delivery/);
+    assert.match(words(role, 'mail-drafts-status'), /Edit rejected draft/);
+    assert.match(words(role, 'mail-drafts-status'), /does not automatically resend/);
+    assert.match(words(role, 'mail-drafts-status'), /do not resend simply to create that copy/);
+  }
+  assert.equal(guideForPage('parent', 'Email'), undefined);
+  assert.ok(
+    tutorialsFor('parent').every((item) => item.steps.every((item) => item.view !== 'Email')),
+  );
 });

@@ -28,14 +28,20 @@ KEY = BACKUPS / 'amf-backup.key'
 HELPER = Path(__file__).resolve().with_name('recovery-helper.mjs')
 ROLE_SQL = Path(__file__).resolve().parents[2] / 'db/production-role.sql'
 LEGACY_FORMAT = 'amf-schema-backup/v1'
-CURRENT_FORMAT = 'amf-schema-backup/v2'
+CURRICULUM_FORMAT = 'amf-schema-backup/v2'
+CURRENT_FORMAT = 'amf-schema-backup/v3'
 LEGACY_TABLES = ('accounts', 'email_suppressions', 'entities', 'metadata', 'outbox',
                  'push_devices', 'push_tickets', 'webhook_events')
-CURRENT_TABLES = tuple(sorted((*LEGACY_TABLES, 'lesson_files')))
-FORMAT_TABLES = {LEGACY_FORMAT: LEGACY_TABLES, CURRENT_FORMAT: CURRENT_TABLES}
-ARCHIVE_LIMITS = {LEGACY_FORMAT: 32 * 1024 * 1024, CURRENT_FORMAT: 320 * 1024 * 1024}
+CURRICULUM_TABLES = tuple(sorted((*LEGACY_TABLES, 'lesson_files')))
+MAIL_TABLES = ('mail_connections', 'mail_drafts', 'mail_send_attempts')
+CURRENT_TABLES = tuple(sorted((*CURRICULUM_TABLES, *MAIL_TABLES)))
+FORMAT_TABLES = {LEGACY_FORMAT: LEGACY_TABLES, CURRICULUM_FORMAT: CURRICULUM_TABLES,
+                 CURRENT_FORMAT: CURRENT_TABLES}
+ARCHIVE_LIMITS = {LEGACY_FORMAT: 32 * 1024 * 1024, CURRICULUM_FORMAT: 320 * 1024 * 1024,
+                  CURRENT_FORMAT: 320 * 1024 * 1024}
 MAX_ARCHIVE = ARCHIVE_LIMITS[CURRENT_FORMAT]
 MAX_LIBRARY_BYTES = 128 * 1024 * 1024
+MAX_MAIL_BYTES = 128 * 1024 * 1024
 MAX_ENVELOPE = MAX_ARCHIVE + 65576
 RUN_SECONDS = 900
 FILENAME = re.compile(r'amf-schema-\d{8}T\d{6}Z-[a-f0-9]{12}\.amfenc')
@@ -278,9 +284,11 @@ def validate_manifest(manifest):
     require(isinstance(tables, list) and all(isinstance(table, dict) for table in tables)
             and tuple(table.get('name') for table in tables) == FORMAT_TABLES[version],
             'The authenticated manifest does not contain the exact tables for its format.')
+    mail_bytes = 0
     for table in tables:
         files = table['name'] == 'lesson_files'
-        require(set(table) == ({'name', 'rows', 'sha256', 'bytes'} if files else {'name', 'rows', 'sha256'})
+        mail = table['name'] in MAIL_TABLES
+        require(set(table) == ({'name', 'rows', 'sha256', 'bytes'} if files or mail else {'name', 'rows', 'sha256'})
                 and type(table['rows']) is int and 0 <= table['rows'] <= 100000
                 and isinstance(table['sha256'], str) and re.fullmatch(r'[a-f0-9]{64}', table['sha256']),
                 'The authenticated table manifest is invalid.')
@@ -288,6 +296,13 @@ def validate_manifest(manifest):
             require(type(table['bytes']) is int and table['rows'] <= table['bytes'] <= MAX_LIBRARY_BYTES
                     and table['bytes'] <= table['rows'] * 8 * 1024 * 1024,
                     'The authenticated curriculum file totals exceed the supported limits.')
+        if mail:
+            require(type(table['bytes']) is int and table['rows'] <= table['bytes'] <= MAX_MAIL_BYTES
+                    and (table['rows'] > 0 or table['bytes'] == 0),
+                    'The authenticated encrypted-mail totals exceed the supported limits.')
+            mail_bytes += table['bytes']
+    require(mail_bytes <= MAX_MAIL_BYTES,
+            'The combined encrypted-mail totals exceed the supported limits.')
     return version
 
 
@@ -441,7 +456,7 @@ def backup(docker, app_image, pg_image):
                 'The source schema, runtime role, RLS policies, or snapshot could not be verified.')
         check = json.loads(value)
         require(validate_manifest(check['manifest']) == CURRENT_FORMAT,
-                'New backups require the complete nine-table curriculum schema.')
+                'New backups require the complete twelve-table application schema.')
         snapshot = check['snapshot']
         require(re.fullmatch(r'[A-Fa-f0-9]+-[A-Fa-f0-9]+-[0-9]+', snapshot), 'The exported snapshot identifier is invalid.')
         environment = {**config, 'PGPASSFILE': '/tmp/pgpass', 'PGSSLMODE': 'verify-full',
@@ -554,6 +569,7 @@ def rehearse(docker, name, app_image, pg_image, pg_uid, pg_gid):
     validate_manifest(actual)
     require(expected == actual, 'Restored schema or row contents differ from the source snapshot.')
     files = next((table for table in actual['tables'] if table['name'] == 'lesson_files'), None)
+    mail = [table for table in actual['tables'] if table['name'] in MAIL_TABLES]
     report = {'status': 'passed', 'scope': 'amf schema and data only', 'backup': name,
               'backupSha256': envelope_digest, 'format': actual['format'],
               'checkedAtUtc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -561,6 +577,11 @@ def rehearse(docker, name, app_image, pg_image, pg_uid, pg_gid):
               'appImageId': app_image, 'postgresImageId': pg_image,
               'restrictedRoleAndRlsVerified': True, 'offHostCopyVerified': False,
               'supabaseAuthRecoveryVerified': False,
+              'mailEncryptionKeyRecoveryVerified': False,
+              'mailProviderRecoveryVerified': False,
+              'staffMail': {'included': len(mail) == len(MAIL_TABLES),
+                            'rows': sum(table['rows'] for table in mail),
+                            'encryptedBytes': sum(table['bytes'] for table in mail)},
               'curriculumFiles': {'included': files is not None, 'count': files['rows'] if files else 0,
                                   'bytes': files['bytes'] if files else 0}}
     report_name = name + '.restore-' + secrets.token_hex(4) + '.json'

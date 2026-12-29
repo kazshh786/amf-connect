@@ -8,12 +8,12 @@ the instructions available afterwards.
 
 ## Coverage
 
-The initial catalogue has 43 guides and 171 steps:
+The catalogue has 51 guides and 203 steps:
 
 | Workspace     | Guides | Steps |
 | ------------- | -----: | ----: |
-| Administrator |     20 |    86 |
-| Teacher       |     14 |    55 |
+| Administrator |     24 |   102 |
+| Teacher       |     18 |    71 |
 | Parent        |      9 |    30 |
 
 Administrator guidance covers Sunday preparation, revisions and publication;
@@ -28,6 +28,16 @@ year planning, files and links, cover handover, teaching completion and
 reopening, learning updates, leave, announcements and messages. Parent guidance
 covers their linked children, absence reporting, calendar, published learning,
 fees and receipts, announcements, messages and account access.
+
+Administrators and teachers each have four staff-email guides: connecting and
+managing their own existing mailbox; reading, searching and organising mail;
+composing, replying and forwarding; and saving drafts and understanding send
+outcomes. They explain the difference between AMF-saved Drafts and the mail
+server's Mailbox drafts, current-folder related messages, partial acceptance,
+explicit editing after a definite rejection, uncertain sends and separate
+Sent-copy failures. Parent workspaces have no
+staff-mail guide. An administrator role does not grant access to another
+person's mailbox.
 
 Each role also has account-access guidance. The sign-in page includes a separate
 public disclosure explaining invitation setup, password recovery and how to

@@ -9,9 +9,11 @@ import { fileURLToPath } from 'node:url';
 
 export const MAX_ARCHIVE = 320 * 1024 * 1024;
 export const LEGACY_FORMAT = 'amf-schema-backup/v1';
-export const CURRENT_FORMAT = 'amf-schema-backup/v2';
+export const CURRICULUM_FORMAT = 'amf-schema-backup/v2';
+export const CURRENT_FORMAT = 'amf-schema-backup/v3';
 export const MAX_FILE_BYTES = 8 * 1024 * 1024;
 export const MAX_LIBRARY_BYTES = 128 * 1024 * 1024;
+export const MAX_MAIL_BYTES = 128 * 1024 * 1024;
 const MAX_PAYLOAD = MAX_ARCHIVE + 65540;
 const CHUNK = 64 * 1024;
 const MAGIC = Buffer.from('AMFBAK1\n');
@@ -25,11 +27,24 @@ const LEGACY_TABLES = {
   push_tickets: ['id'],
   webhook_events: ['id'],
 };
-const TABLES = Object.fromEntries(
+const CURRICULUM_TABLES = Object.fromEntries(
   Object.entries({ ...LEGACY_TABLES, lesson_files: ['id'] }).sort(([a], [b]) =>
     a < b ? -1 : a > b ? 1 : 0,
   ),
 );
+const TABLES = Object.fromEntries(
+  Object.entries({
+    ...CURRICULUM_TABLES,
+    mail_connections: ['account_id'],
+    mail_drafts: ['account_id', 'id'],
+    mail_send_attempts: ['account_id', 'operation_id'],
+  }).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+);
+const FORMAT_TABLES = {
+  [LEGACY_FORMAT]: LEGACY_TABLES,
+  [CURRICULUM_FORMAT]: CURRICULUM_TABLES,
+  [CURRENT_FORMAT]: TABLES,
+};
 const FILE_METADATA = 'id,plan_kind,plan_id,name,mime_type,size_bytes,sha256,created_at';
 const FILE_COLUMNS = [
   'id',
@@ -42,6 +57,30 @@ const FILE_COLUMNS = [
   'contents',
   'created_at',
 ];
+const MAIL_PROJECTIONS = {
+  mail_connections: {
+    columns: ['account_id', 'mailbox', 'version', 'payload', 'created_at', 'updated_at'],
+    binary: 'payload',
+  },
+  mail_drafts: {
+    columns: ['account_id', 'id', 'mailbox', 'version', 'payload', 'updated_at', 'operation_id'],
+    binary: 'payload',
+  },
+  mail_send_attempts: {
+    columns: [
+      'account_id',
+      'operation_id',
+      'draft_id',
+      'mailbox',
+      'fingerprint',
+      'status',
+      'result',
+      'created_at',
+      'updated_at',
+    ],
+    binary: 'result',
+  },
+};
 
 function assert(ok) {
   if (!ok) throw new Error('Recovery validation failed.');
@@ -108,8 +147,8 @@ async function input(limit) {
 }
 
 export async function manifest(client, expectedRole, format = CURRENT_FORMAT) {
-  assert(format === LEGACY_FORMAT || format === CURRENT_FORMAT);
-  const expectedTables = format === LEGACY_FORMAT ? LEGACY_TABLES : TABLES;
+  assert(Object.hasOwn(FORMAT_TABLES, format));
+  const expectedTables = FORMAT_TABLES[format];
   await client.query(
     "SET timezone='UTC'; SET datestyle='ISO, YMD'; SET extra_float_digits=3; SET search_path=pg_catalog,amf",
   );
@@ -191,13 +230,21 @@ export async function manifest(client, expectedRole, format = CURRENT_FORMAT) {
     FROM pg_constraint x JOIN pg_class c ON c.oid=x.conrelid JOIN pg_namespace n ON n.oid=c.relnamespace
     WHERE n.nspname='amf' ORDER BY c.relname COLLATE "C",x.conname COLLATE "C"`)
   ).rows;
-  if (format === CURRENT_FORMAT) {
+  if (format !== LEGACY_FORMAT) {
     // Explicit projection must cover every metadata column. A future column
     // addition stops backup instead of silently excluding new information.
     assert(
       JSON.stringify(columns.filter((c) => c.relname === 'lesson_files').map((c) => c.attname)) ===
         JSON.stringify(FILE_COLUMNS),
     );
+  }
+  if (format === CURRENT_FORMAT) {
+    for (const [table, projection] of Object.entries(MAIL_PROJECTIONS)) {
+      assert(
+        JSON.stringify(columns.filter((c) => c.relname === table).map((c) => c.attname)) ===
+          JSON.stringify(projection.columns),
+      );
+    }
   }
   const indexes = (
     await client.query(`SELECT tablename,indexname,indexdef FROM pg_indexes
@@ -216,15 +263,21 @@ export async function manifest(client, expectedRole, format = CURRENT_FORMAT) {
     .digest('hex');
   const contents = [];
   let totalBytes = 0;
+  let mailBytes = 0;
   for (const [table, keys] of Object.entries(expectedTables)) {
     const files = table === 'lesson_files';
+    const mail = MAIL_PROJECTIONS[table];
     // Do not call to_jsonb(lesson_files) then remove contents: that would first
     // materialize the whole bytea as a potentially huge hex string. PostgreSQL
     // computes the byte digest and returns only this compact typed projection.
     const projection = files
       ? `(SELECT ${FILE_METADATA}, encode(sha256(contents),'hex') AS content_sha256,
           octet_length(contents) AS content_size_bytes FROM amf.lesson_files)`
-      : `amf.${table}`;
+      : mail
+        ? `(SELECT ${mail.columns.filter((column) => column !== mail.binary).join(',')},
+            encode(sha256(${mail.binary}),'hex') AS encrypted_sha256,
+            octet_length(${mail.binary}) AS encrypted_size_bytes FROM amf.${table})`
+        : `amf.${table}`;
     const size = (
       await client.query(`SELECT count(*) AS rows,
       coalesce(sum(octet_length(to_jsonb(t)::text)),0) AS bytes
@@ -247,6 +300,15 @@ export async function manifest(client, expectedRole, format = CURRENT_FORMAT) {
       fileBytes = Number(totals.bytes);
       assert(totals.valid && fileBytes <= MAX_LIBRARY_BYTES);
     }
+    if (mail) {
+      const totals = (
+        await client.query(`SELECT coalesce(sum(octet_length(${mail.binary})),0) AS bytes,
+          coalesce(bool_and(octet_length(${mail.binary})>0),true) AS valid FROM amf.${table}`)
+      ).rows[0];
+      fileBytes = Number(totals.bytes);
+      mailBytes += fileBytes;
+      assert(totals.valid && mailBytes <= MAX_MAIL_BYTES);
+    }
     const rows = (
       await client.query(`SELECT to_jsonb(t)::text AS value${
         files ? ', sha256=content_sha256 AND size_bytes=content_size_bytes AS content_valid' : ''
@@ -264,7 +326,7 @@ export async function manifest(client, expectedRole, format = CURRENT_FORMAT) {
       name: table,
       rows: rows.length,
       sha256: hash.digest('hex'),
-      ...(files ? { bytes: fileBytes } : {}),
+      ...(files || mail ? { bytes: fileBytes } : {}),
     });
   }
   return { format, pgMajor: 17, schema, tables: contents };
@@ -291,7 +353,7 @@ async function main() {
   }
   assert(operation === 'source' || operation === 'verify');
   const format = operation === 'source' ? CURRENT_FORMAT : process.env.AMF_RECOVERY_FORMAT;
-  assert(format === LEGACY_FORMAT || format === CURRENT_FORMAT);
+  assert(Object.hasOwn(FORMAT_TABLES, format));
   const require = createRequire('/app/package.json');
   const { Client } = require('pg');
   const client = new Client({

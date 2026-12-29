@@ -1,7 +1,15 @@
 import { buildApp } from './app.js';
 import path from 'node:path';
+import { createImapSmtpProvider } from './mail-provider.js';
 const production = process.env.NODE_ENV === 'production';
 const demo = process.env.AMF_DEMO_MODE === 'true';
+const mailHost = process.env.AMF_MAIL_HOST;
+const mailKeyText = process.env.AMF_MAIL_KEY_BASE64;
+if (!demo && Boolean(mailHost) !== Boolean(mailKeyText))
+  throw new Error('Staff email requires both AMF_MAIL_HOST and AMF_MAIL_KEY_BASE64.');
+const mailKey = mailKeyText ? Buffer.from(mailKeyText, 'base64') : undefined;
+if (!demo && mailKeyText && (mailKey?.length !== 32 || mailKey.toString('base64') !== mailKeyText))
+  throw new Error('AMF_MAIL_KEY_BASE64 must contain exactly 32 bytes encoded as base64.');
 const host = process.env.HOST || '127.0.0.1',
   port = Number(process.env.PORT || 5100);
 if (demo && !['127.0.0.1', 'localhost', '::1'].includes(host))
@@ -31,6 +39,14 @@ const app = await buildApp({
   requireMfa: production ? process.env.REQUIRE_ADMIN_MFA !== 'false' : false,
   loopbackPreview: process.env.AMF_LOOPBACK_PREVIEW === 'true',
   trustedProxies,
+  mailbox:
+    !demo && mailHost && mailKey
+      ? {
+          provider: createImapSmtpProvider({ host: mailHost, imapPort: 993, smtpPort: 465 }),
+          key: mailKey,
+          sendEnabled: process.env.ALLOW_STAFF_MAIL_SEND === 'true',
+        }
+      : undefined,
   planFileQuotaBytes:
     process.env.AMF_PLAN_FILE_QUOTA_BYTES === undefined
       ? undefined

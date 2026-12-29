@@ -1,10 +1,12 @@
 # Private AMF backup and restore rehearsal
 
 This workflow saves an authenticated, encrypted snapshot of the **AMF application
-schema and all nine AMF tables, including complete private curriculum files**,
+schema and all twelve AMF tables, including complete private curriculum files
+and encrypted staff-mail state**,
 then can prove it restores into a disposable PostgreSQL 17 database. It does not
 restart the application, change the live database, start delivery workers, or
-publish a port. Previously completed eight-table snapshots remain restorable.
+publish a port. Previously completed eight-table and nine-table snapshots remain
+restorable under their original formats.
 
 ## Run on the authorised VPS
 
@@ -16,15 +18,16 @@ needed. Both image tags must already be local; the script never pulls an image.
 The Linux host must report at least 3 GiB of currently available memory before
 the bounded recovery workload can start.
 
-The examples pin the reviewed curriculum-capable image, `4f23128`, which includes
-the v2 helper. Do not substitute a pre-curriculum image for a nine-table backup.
+Set `AMF_REVIEWED_APP_IMAGE` to the exact locally available image ID recorded in
+the reviewed webmail release. The checkout must contain the v3 recovery helper.
+Do not use a previous exporter against a schema that has additional tables.
 The latest application rollout is recorded in its release pull request. Earlier
-eight-table and later nine-table rehearsals remain documented in the
+eight-table and nine-table rehearsals remain documented in the
 [recovery evidence](../../docs/verification.md#backup-and-recovery-evidence).
 
 ```bash
 python3 deploy/staging/recovery.py backup-and-rehearse \
-  --app-image amf-connect-staging:4f23128 --pg-image postgres:17.12-bookworm
+  --app-image "$AMF_REVIEWED_APP_IMAGE" --pg-image postgres:17.12-bookworm
 ```
 
 The `pg_dump`, `pg_restore` and `postgres` binaries must all be version 17.12 or
@@ -36,7 +39,7 @@ running recovery. Run only a backup with:
 
 ```bash
 python3 deploy/staging/recovery.py backup \
-  --app-image amf-connect-staging:4f23128 --pg-image postgres:17.12-bookworm
+  --app-image "$AMF_REVIEWED_APP_IMAGE" --pg-image postgres:17.12-bookworm
 ```
 
 To rehearse an earlier snapshot, replace the example filename with the exact
@@ -46,12 +49,13 @@ filename in the protected backup directory, never a target database URL.
 ```bash
 python3 deploy/staging/recovery.py rehearse \
   amf-schema-YYYYMMDDTHHMMSSZ-012345abcdef.amfenc \
-  --app-image amf-connect-staging:4f23128 --pg-image postgres:17.12-bookworm
+  --app-image "$AMF_REVIEWED_APP_IMAGE" --pg-image postgres:17.12-bookworm
 ```
 
 Successful output contains the encrypted backup filename and, for a rehearsal,
 `"status":"passed"`, the manifest format, table and row counts, curriculum file
-count and byte total, the encrypted file's SHA-256, and the exact image IDs.
+count and byte total, staff-mail row and ciphertext-byte totals, the encrypted
+file's SHA-256, and the exact image IDs.
 It contains no record contents, filenames, account UUIDs, email
 addresses, database passwords, or encryption keys. Exit code zero from
 `backup-and-rehearse` is the complete local recovery gate. A successful backup
@@ -59,24 +63,26 @@ line followed by a nonzero exit means the backup exists but the rehearsal failed
 
 ## Manifest formats and migration boundary
 
-| Format                 | Required tables                           | Private curriculum files                   | Archive cap |
-| ---------------------- | ----------------------------------------- | ------------------------------------------ | ----------- |
-| `amf-schema-backup/v1` | The original eight tables                 | Not present in that schema                 | 32 MiB      |
-| `amf-schema-backup/v2` | All nine tables, including `lesson_files` | Full binary contents and verified metadata | 320 MiB     |
+| Format                 | Required tables                                        | Additional binary records                       | Archive cap |
+| ---------------------- | ------------------------------------------------------ | ----------------------------------------------- | ----------- |
+| `amf-schema-backup/v1` | The original eight tables                              | None                                            | 32 MiB      |
+| `amf-schema-backup/v2` | Nine tables, including `lesson_files`                  | Complete curriculum files                       | 320 MiB     |
+| `amf-schema-backup/v3` | Twelve tables, including the three private mail tables | Curriculum files and encrypted staff-mail state | 320 MiB     |
 
-New exports require the complete v2 curriculum schema and permissions. Before
-that migration, use the previous reviewed v1 exporter for the pre-migration
-snapshot. The new verifier accepts both formats: it reads the version only
+New exports require the complete v3 schema and permissions. Before the mail
+migration, use the previous reviewed v2 exporter for a pre-migration snapshot.
+The new verifier accepts all three formats: it reads the version only
 after authenticating the encrypted file and then requires exactly the table
-set declared by that version. It never silently drops a ninth table to make an
+set declared by that version. It never silently drops an additional table to make an
 older manifest pass. Unknown formats, omitted tables and extra tables fail.
 
-Rehearsing a v1 snapshot preserves its original eight-table schema. Recovery
-does not run `db/curriculum.sql`, seed records, or upgrade the restored data.
+Rehearsing a v1 or v2 snapshot preserves its original eight-table or nine-table
+schema. Recovery does not run `db/curriculum.sql` or `db/mail.sql`, seed records,
+or upgrade the restored data.
 The AES-GCM envelope and existing protected key are unchanged, so earlier
 completed snapshots do not need re-encryption. A legacy receipt explicitly
-reports `curriculumFiles.included: false`; a successful v2 receipt reports true,
-even when the private library currently contains zero files.
+reports `curriculumFiles.included: false`; v2 and v3 report true, even when the
+private library contains zero files. Only v3 reports `staffMail.included: true`.
 
 ## Storage and key custody
 
@@ -101,6 +107,16 @@ destination and retention schedule, copy encrypted snapshots there, and escrow
 the key separately in a protected location. Verify recovery with that copied
 snapshot and escrowed key. The local receipt deliberately records
 `offHostCopyVerified: false`; this workflow cannot claim off-host recovery.
+
+Staff-mail credentials, AMF drafts and send results use a **separate application
+encryption key**, held in protected runtime configuration. The schema archive
+preserves their ciphertext but does not contain that key. Escrow the matching
+key independently from both the database snapshot and the backup-envelope key.
+Do not put it into a receipt, command argument, repository, chat or ordinary log.
+Restoring the tables without the matching key cannot restore usable mailbox
+connections or readable AMF drafts. The receipt deliberately reports
+`mailEncryptionKeyRecoveryVerified: false`; this rehearsal does not decrypt mail
+state or authenticate to a staff mailbox.
 
 ## What the gate verifies
 
@@ -139,6 +155,15 @@ column stops backup. The archive itself still contains the **complete binary
 files**, together with their lesson-plan foreign-key relationships. The source
 snapshot and restored restricted reader both perform these checks.
 
+For `mail_connections`, `mail_drafts` and `mail_send_attempts`, the helper
+projects every nonbinary metadata column plus the SHA-256 and byte length of
+the encrypted `payload` or `result` column. It verifies the exact column list
+before projection and includes those digests in the row fingerprints. The dump
+still contains the complete ciphertext. It never decrypts mail state, converts
+large encrypted draft attachments into manifest JSON, or exposes account IDs,
+mailbox addresses, content or credentials in its output. The combined
+ciphertext allowance across these three tables is 128 MiB.
+
 Decryption authenticates the complete file before releasing any plaintext to
 `pg_restore`. Restore always creates a fresh PostgreSQL container with
 `--network none`, no published ports, no host mounts, no production environment,
@@ -174,19 +199,21 @@ the identified root-cause fix.
 
 ## Capacity and resource bounds
 
-| Bound                                                | Value        |
-| ---------------------------------------------------- | ------------ |
-| One curriculum file                                  | 8 MiB        |
-| Total curriculum binary contents                     | 128 MiB      |
-| Canonical nonbinary rows and projected file metadata | 16 MiB total |
-| Rows in any one table                                | 100,000      |
-| Current custom-format archive                        | 320 MiB      |
-| Overall operation deadline                           | 15 minutes   |
-| Source statement timeout                             | 300 seconds  |
-| Exported-snapshot idle timeout                       | 600 seconds  |
+| Bound                                                  | Value        |
+| ------------------------------------------------------ | ------------ |
+| One curriculum file                                    | 8 MiB        |
+| Total curriculum binary contents                       | 128 MiB      |
+| Total staff-mail ciphertext across all three tables    | 128 MiB      |
+| Canonical nonbinary rows and projected binary metadata | 16 MiB total |
+| Rows in any one table                                  | 100,000      |
+| Current custom-format archive                          | 320 MiB      |
+| Overall operation deadline                             | 15 minutes   |
+| Source statement timeout                               | 300 seconds  |
+| Exported-snapshot idle timeout                         | 600 seconds  |
 
 The archive allowance covers the SQL representation of the 128 MiB library,
-its metadata and the other application records. Any bound being exceeded stops
+up to 128 MiB of staff-mail ciphertext, their metadata and other application
+records. Any bound being exceeded stops
 the operation; the script never truncates or skips a file to fit. These are
 explicit limits for this private deployment, not an unbounded backup service.
 
@@ -209,11 +236,17 @@ and removed individually after review. Never remove unrelated containers.
 ## Recovery scope
 
 This snapshot includes the application account-to-authentication UUID link in
-`amf.accounts.auth_subject` and, for v2, the private database-backed curriculum
-file library. It **does not** back up Supabase Auth users,
+`amf.accounts.auth_subject`, the private database-backed curriculum file library
+in v2/v3, and encrypted staff-mail state in v3. It **does not** back up Supabase Auth users,
 password hashes, MFA factors, authentication sessions, provider settings,
 storage buckets, provider database roles, project configuration, or the VPS's
-environment file and application code. A full recovery therefore needs a
+environment file and application code. It also excludes the independent
+staff-mail encryption key and the email host's messages, folders, passwords,
+configuration and delivery queue. `mailProviderRecoveryVerified: false` is
+explicitly recorded: an AMF schema rehearsal does not verify recovery of the
+Plesk/IMAP/SMTP service. AMF-saved drafts are included as ciphertext; messages
+and Mailbox drafts held by the mail server require that provider's own recovery
+process. A full recovery therefore needs a
 separate verified Supabase recovery process that preserves the existing Auth
 UUIDs, or a reviewed relinking process for deliberately recreated identities.
 Do not rewrite those UUIDs or re-enable parent/staff deliveries as a side effect
@@ -236,8 +269,11 @@ node --import tsx --test scripts/recovery.test.ts
 
 The Node tests cover nonce freshness, authenticated round trips, interoperability
 with the original envelope, larger archives, corrupt files, wrong keys and zero
-plaintext output on failed authentication. Explicit fixtures test both eight-table
-and nine-table manifests. A maximum-size 8 MiB synthetic binary file is restored
+plaintext output on failed authentication. Explicit fixtures test eight-table,
+nine-table and twelve-table manifests without upgrading historical schemas.
+Synthetic mail payload/result bytes and metadata are restored under the
+restricted reader; byte changes, status changes and unhandled columns are
+detected without decrypting mail. A maximum-size 8 MiB synthetic binary file is restored
 into a separate in-memory database and verified under the restricted reader;
 byte tampering and metadata changes are detected. A separate 128 MiB logical
 library fixture verifies the complete quota through compact file projections and
@@ -248,7 +284,8 @@ snapshot format; these tests are not evidence of an actual PostgreSQL 17
 `pg_dump`/`pg_restore` file round trip. The Python tests cover the `sudo`-safe stdin
 configuration transport, injected-line rejection, pgpass escaping, protected
 file permissions and links, explicit manifest versions, memory admission and
-version-specific payload bounds. Only the actual Docker
+version-specific payload bounds, exact mail table sets and the combined
+128 MiB encrypted-mail allowance. Only the actual Docker
 `backup-and-rehearse` command supplies the PostgreSQL 17 restore evidence.
 
 ## Primary references

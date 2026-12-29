@@ -20,7 +20,7 @@ spec.loader.exec_module(recovery)
 def fixture_manifest(version):
     return {'format': version, 'pgMajor': 17, 'schema': 'a' * 64,
             'tables': [{'name': name, 'rows': 0, 'sha256': 'b' * 64,
-                        **({'bytes': 0} if name == 'lesson_files' else {})}
+                        **({'bytes': 0} if name == 'lesson_files' or name in recovery.MAIL_TABLES else {})}
                        for name in recovery.FORMAT_TABLES[version]]}
 
 
@@ -159,7 +159,7 @@ class RecoveryTests(unittest.TestCase):
                 recovery.unpack(invalid)
 
     def test_explicit_manifest_versions_reject_missing_or_extra_tables(self):
-        for version in [recovery.LEGACY_FORMAT, recovery.CURRENT_FORMAT]:
+        for version in [recovery.LEGACY_FORMAT, recovery.CURRICULUM_FORMAT, recovery.CURRENT_FORMAT]:
             self.assertEqual(recovery.validate_manifest(fixture_manifest(version)), version)
         invalid = fixture_manifest(recovery.CURRENT_FORMAT)
         invalid['format'] = recovery.LEGACY_FORMAT
@@ -169,13 +169,13 @@ class RecoveryTests(unittest.TestCase):
         invalid['format'] = recovery.CURRENT_FORMAT
         with self.assertRaises(recovery.RecoveryError):
             recovery.validate_manifest(invalid)
-        invalid['format'] = 'amf-schema-backup/v3'
+        invalid['format'] = 'amf-schema-backup/v4'
         with self.assertRaises(recovery.RecoveryError):
             recovery.validate_manifest(invalid)
 
     def test_current_binary_archive_bound_preserves_legacy_cap_without_copying(self):
         archive = b'PGDMP' + bytes(33 * 1024 * 1024)
-        for version in [recovery.LEGACY_FORMAT, recovery.CURRENT_FORMAT]:
+        for version in [recovery.LEGACY_FORMAT, recovery.CURRICULUM_FORMAT, recovery.CURRENT_FORMAT]:
             body = json.dumps(fixture_manifest(version)).encode()
             payload = struct.pack('>I', len(body)) + body + archive
             if version == recovery.LEGACY_FORMAT:
@@ -197,6 +197,39 @@ class RecoveryTests(unittest.TestCase):
             files.update(rows=rows, bytes=size)
             with self.assertRaises(recovery.RecoveryError):
                 recovery.validate_manifest(manifest)
+
+    def test_v3_requires_all_mail_tables_and_preserves_v2_shape(self):
+        current = fixture_manifest(recovery.CURRENT_FORMAT)
+        curriculum = fixture_manifest(recovery.CURRICULUM_FORMAT)
+        self.assertEqual(len(current['tables']), 12)
+        self.assertEqual(len(curriculum['tables']), 9)
+        current['tables'] = curriculum['tables']
+        with self.assertRaises(recovery.RecoveryError):
+            recovery.validate_manifest(current)
+        curriculum['tables'] = fixture_manifest(recovery.CURRENT_FORMAT)['tables']
+        with self.assertRaises(recovery.RecoveryError):
+            recovery.validate_manifest(curriculum)
+
+    def test_mail_ciphertext_limit_is_combined_and_requires_explicit_byte_totals(self):
+        manifest = fixture_manifest(recovery.CURRENT_FORMAT)
+        mail = [table for table in manifest['tables'] if table['name'] in recovery.MAIL_TABLES]
+        mail[0].update(rows=1, bytes=32 * 1024 * 1024)
+        mail[1].update(rows=1, bytes=96 * 1024 * 1024)
+        recovery.validate_manifest(manifest)
+        mail[2].update(rows=1, bytes=1)
+        with self.assertRaises(recovery.RecoveryError):
+            recovery.validate_manifest(manifest)
+        mail[2].update(rows=0, bytes=0)
+        for invalid in [True, -1, 0, '128', None]:
+            mail[0]['bytes'] = invalid
+            with self.assertRaises(recovery.RecoveryError):
+                recovery.validate_manifest(manifest)
+        mail[0].update(rows=0, bytes=1)
+        with self.assertRaises(recovery.RecoveryError):
+            recovery.validate_manifest(manifest)
+        del mail[0]['bytes']
+        with self.assertRaises(recovery.RecoveryError):
+            recovery.validate_manifest(manifest)
 
     def test_cleanup_attempts_all_containers_after_a_removal_failure(self):
         docker = recovery.Docker()
