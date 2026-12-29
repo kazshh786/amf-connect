@@ -1190,13 +1190,98 @@ function MailEmpty({ title, text, icon = false }: { title: string; text: string;
     </div>
   );
 }
+/** Keep even a malformed API response passive before it enters the sandboxed frame. */
+function passiveMailHtml(html: string): string {
+  // Template contents have no browsing context, so parsing cannot fetch an image first.
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  const tags = new Set([
+    'P',
+    'BR',
+    'DIV',
+    'SPAN',
+    'STRONG',
+    'B',
+    'EM',
+    'I',
+    'U',
+    'S',
+    'BLOCKQUOTE',
+    'PRE',
+    'CODE',
+    'UL',
+    'OL',
+    'LI',
+    'HR',
+    'H1',
+    'H2',
+    'H3',
+    'H4',
+    'TABLE',
+    'THEAD',
+    'TBODY',
+    'TR',
+    'TD',
+    'TH',
+    'A',
+  ]);
+  const styles: Record<string, RegExp> = {
+    color: /^(#[0-9a-f]{3,8}|rgba?\([\d,. %]+\)|[a-z]{3,20})$/i,
+    'background-color': /^(#[0-9a-f]{3,8}|rgba?\([\d,. %]+\)|[a-z]{3,20})$/i,
+    'font-weight': /^(normal|bold|[1-9]00)$/,
+    'font-style': /^(normal|italic)$/,
+    'text-align': /^(left|right|center|justify)$/,
+    'text-decoration': /^(none|underline|line-through)$/,
+    'white-space': /^(normal|pre-wrap|pre-line)$/,
+    'border-collapse': /^(collapse|separate)$/,
+  };
+  for (const element of template.content.querySelectorAll<HTMLElement>('*')) {
+    if (!tags.has(element.tagName) || element.namespaceURI !== 'http://www.w3.org/1999/xhtml') {
+      element.remove();
+      continue;
+    }
+    const href = element.getAttribute('href');
+    const title = element.getAttribute('title');
+    const colspan = element.getAttribute('colspan');
+    const rowspan = element.getAttribute('rowspan');
+    const formatting = Object.entries(styles).flatMap(([property, valid]) => {
+      const value = element.style.getPropertyValue(property).trim();
+      return valid.test(value) ? [`${property}:${value}`] : [];
+    });
+    for (const attribute of Array.from(element.attributes)) element.removeAttribute(attribute.name);
+    if (formatting.length) element.setAttribute('style', formatting.join(';'));
+    if (element.tagName === 'A' && href) {
+      try {
+        const url = new URL(href);
+        if (['https:', 'http:', 'mailto:'].includes(url.protocol)) {
+          element.setAttribute('href', url.href);
+          element.setAttribute('target', '_blank');
+          element.setAttribute('rel', 'noopener noreferrer nofollow');
+          if (title) element.setAttribute('title', title);
+        }
+      } catch {
+        // Relative, malformed and active links remain readable text.
+      }
+    }
+    if (['TD', 'TH'].includes(element.tagName)) {
+      if (colspan && /^[1-9]\d?$/.test(colspan)) element.setAttribute('colspan', colspan);
+      if (rowspan && /^[1-9]\d?$/.test(rowspan)) element.setAttribute('rowspan', rowspan);
+    }
+  }
+  return template.innerHTML;
+}
+
 function MessageBody({ message }: { message: MailMessage }) {
   const [formatted, setFormatted] = useState(false);
   useEffect(
     () => setFormatted(false),
     [message.reference.folder, message.reference.uid, message.reference.uidValidity],
   );
-  const srcDoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'"><meta name="referrer" content="no-referrer"><style>html{font-size:16px}body{font-family:system-ui,sans-serif;line-height:1.6;color:#20382f;margin:16px;overflow-wrap:anywhere}img,table{max-width:100%}pre{white-space:pre-wrap}a{color:#24594a;text-decoration:underline}</style></head><body>${message.html || ''}</body></html>`;
+  const passiveHtml = useMemo(
+    () => (formatted && message.html ? passiveMailHtml(message.html) : ''),
+    [formatted, message.html],
+  );
+  const srcDoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'"><meta name="referrer" content="no-referrer"><style>html{font-size:16px}body{font-family:system-ui,sans-serif;line-height:1.6;color:#20382f;margin:16px;overflow-wrap:anywhere}img,table{max-width:100%}pre{white-space:pre-wrap}a{color:#24594a;text-decoration:underline}</style></head><body>${passiveHtml}</body></html>`;
   return (
     <div className="mail-message-body">
       {message.remoteContentBlocked && (
@@ -1885,6 +1970,7 @@ function Composer({
         )}
         <Field label="Subject">
           <input
+            aria-label="Subject"
             value={data.subject}
             maxLength={255}
             onChange={(e) => setData((value) => ({ ...value, subject: e.target.value }))}
@@ -1893,6 +1979,7 @@ function Composer({
         </Field>
         <Field label="Message">
           <textarea
+            aria-label="Message"
             className="mail-compose-text"
             rows={12}
             value={data.text}

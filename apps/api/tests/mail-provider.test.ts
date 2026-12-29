@@ -6,6 +6,7 @@ import {
   type FetchQueryObject,
   type SequenceString,
   type SearchObject,
+  type ListResponse,
 } from 'imapflow';
 import PostalMime from 'postal-mime';
 import {
@@ -23,6 +24,7 @@ const credentials = {
 };
 const reference = { folder: 'INBOX', uidValidity: '7', uid: 100 };
 const provider = () => createImapSmtpProvider({ host: 'mail.almahdifoundation.co.uk' });
+const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
 function imap(uidNext = 101, validity = 7n) {
   mock.method(ImapFlow.prototype, 'connect', async function (this: ImapFlow) {
     this.mailbox = {
@@ -37,6 +39,102 @@ function imap(uidNext = 101, validity = 7n) {
   mock.method(ImapFlow.prototype, 'close', () => {});
   mock.method(ImapFlow.prototype, 'getMailboxLock', async () => ({ path: 'INBOX', release() {} }));
 }
+test('IMAP slot queue serves waiting staff in FIFO order and releases slots after connection and operation failures', async () => {
+  const service = provider();
+  const order: string[] = [];
+  const connected = new Set<ImapFlow>();
+  let peak = 0;
+  const controls = new Map<
+    string,
+    { resolve: (folders: ListResponse[]) => void; reject: (error: Error) => void }
+  >();
+  const account = (number: number) => `staff${number}@almahdifoundation.co.uk`;
+  mock.method(ImapFlow.prototype, 'connect', async function (this: ImapFlow) {
+    const address = this.options.auth!.user;
+    order.push(address);
+    connected.add(this);
+    peak = Math.max(peak, connected.size);
+    if (address === account(5)) throw new Error('Synthetic connection failure');
+  });
+  mock.method(ImapFlow.prototype, 'close', function (this: ImapFlow) {
+    connected.delete(this);
+  });
+  mock.method(ImapFlow.prototype, 'list', function (this: ImapFlow) {
+    return new Promise<ListResponse[]>((resolve, reject) => {
+      controls.set(this.options.auth!.user, { resolve, reject });
+    });
+  });
+  const requests = Array.from({ length: 6 }, (_, index) =>
+    service.folders({ ...credentials, address: account(index + 1) }),
+  );
+  const completed = Promise.allSettled(requests);
+  await flush();
+  assert.deepEqual(order, [1, 2, 3, 4].map(account));
+  assert.equal(connected.size, 4);
+  controls.get(account(1))!.resolve([]);
+  await flush();
+  assert.deepEqual(order, [1, 2, 3, 4, 5, 6].map(account));
+  assert.equal(connected.size, 4);
+  controls.get(account(2))!.reject(new Error('Synthetic operation failure'));
+  await flush();
+  const seventh = service.folders({ ...credentials, address: account(7) });
+  await flush();
+  assert.equal(order.at(-1), account(7));
+  assert.equal(connected.size, 4);
+  for (const number of [3, 4, 6, 7]) controls.get(account(number))!.resolve([]);
+  assert.deepEqual(
+    (await completed).map((result) => result.status),
+    ['fulfilled', 'rejected', 'fulfilled', 'fulfilled', 'rejected', 'fulfilled'],
+  );
+  assert.deepEqual(await seventh, []);
+  assert.equal(peak, 4);
+  assert.equal(connected.size, 0);
+});
+
+test('IMAP queue bounds waiting requests and expires them without opening a connection or retrying', async () => {
+  const service = provider();
+  const releases: ((folders: ListResponse[]) => void)[] = [];
+  let connections = 0;
+  mock.method(ImapFlow.prototype, 'connect', async () => {
+    connections++;
+  });
+  mock.method(ImapFlow.prototype, 'close', () => {});
+  mock.method(
+    ImapFlow.prototype,
+    'list',
+    () => new Promise<ListResponse[]>((resolve) => releases.push(resolve)),
+  );
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const requests = Array.from({ length: 24 }, () => service.folders(credentials));
+    const completed = Promise.allSettled(requests);
+    await flush();
+    assert.equal(connections, 4);
+    await assert.rejects(
+      service.folders(credentials),
+      (error: unknown) => error instanceof MailProviderError && error.kind === 'connection',
+    );
+    mock.timers.tick(5000);
+    await flush();
+    const queued = await Promise.allSettled(requests.slice(4));
+    assert.equal(queued.length, 20);
+    for (const result of queued) {
+      assert.equal(result.status, 'rejected');
+      if (result.status === 'rejected') assert.equal(result.reason.kind, 'timeout');
+    }
+    assert.equal(connections, 4);
+    for (const release of releases) release([]);
+    const results = await completed;
+    assert.equal(results.filter((result) => result.status === 'fulfilled').length, 4);
+    const next = service.folders(credentials);
+    await flush();
+    assert.equal(connections, 5);
+    releases.at(-1)!([]);
+    assert.deepEqual(await next, []);
+  } finally {
+    mock.timers.reset();
+  }
+});
 test('mail provider accepts only a fixed DNS hostname and verified implicit TLS ports', () => {
   for (const host of [
     '127.0.0.1',

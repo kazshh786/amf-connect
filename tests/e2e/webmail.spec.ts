@@ -61,7 +61,7 @@ async function mailbox(
       hasAttachments: true,
       size: 1048,
       text: 'Assalamu Alaikum,\n\nPlease review the lesson resources before Sunday.\n\nThank you,\nThe Madrassa team',
-      html: '<h2>Sunday preparation</h2><p>Please review the lesson resources.</p><img src="https://tracking.invalid/pixel"><script>parent.__mailScriptRan = true</script>',
+      html: '<h2>Sunday preparation</h2><p style="font-weight:bold;background-image:url(https://tracking.invalid/background)">Please review the lesson resources.</p><a href="https://example.test/lessons" onclick="parent.__mailScriptRan = true">Lesson resources</a><a href="javascript:parent.__mailScriptRan = true">Unsafe link</a><img src="https://tracking.invalid/pixel"><script>parent.__mailScriptRan = true</script>',
       remoteContentBlocked: true,
       attachments: [{ id: '0', name: 'sunday-checklist.txt', contentType: 'text/plain', size: 25 }],
     },
@@ -298,6 +298,7 @@ async function openFirst(page: Page) {
   ).toBeVisible();
 }
 async function folder(page: Page, value: string) {
+  await expect(page.locator('.mail-workspace')).toBeVisible();
   const picker = page.getByLabel('Email folder', { exact: true });
   if (await picker.isVisible()) await picker.selectOption(value);
   else
@@ -364,6 +365,18 @@ test('email reading, related messages, safe formatted view, search and folder ac
   await expect(
     frame.contentFrame().getByRole('heading', { name: 'Sunday preparation' }),
   ).toBeVisible();
+  await expect(frame.contentFrame().locator('img, script, iframe, [onclick]')).toHaveCount(0);
+  const lessonLink = frame.contentFrame().getByRole('link', { name: 'Lesson resources' });
+  await expect(lessonLink).toHaveAttribute('href', 'https://example.test/lessons');
+  await expect(lessonLink).toHaveAttribute('target', '_blank');
+  await expect(lessonLink).toHaveAttribute('rel', 'noopener noreferrer nofollow');
+  await expect(frame.contentFrame().getByText('Unsafe link', { exact: true })).not.toHaveAttribute(
+    'href',
+  );
+  await expect(frame.contentFrame().getByText('Please review the lesson resources.')).toHaveCSS(
+    'font-weight',
+    '700',
+  );
   expect(
     await page.evaluate(() => (window as unknown as { __mailScriptRan?: boolean }).__mailScriptRan),
   ).toBeUndefined();

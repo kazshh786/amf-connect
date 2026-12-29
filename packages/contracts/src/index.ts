@@ -1,4 +1,4 @@
-export * from './mail.js';
+export type * from './mail.js';
 export type Role = 'admin' | 'teacher' | 'parent';
 export interface Actor {
   id: string;

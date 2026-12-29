@@ -27,6 +27,8 @@ import {
 } from './mail-provider-types.js';
 
 const MAX_ACTIVE = 4;
+const MAX_WAITING = 20;
+const SLOT_WAIT_MS = 5000;
 const SEARCH_WINDOW = 5000;
 const PAGE_SIZE = 30;
 const mailPlainText = compileText({
@@ -245,6 +247,44 @@ export function createImapSmtpProvider(options: {
       'Staff mail requires a fixed DNS hostname and verified TLS on ports 993 and 465.',
     );
   let active = 0;
+  type SlotWaiter = {
+    resolve: (release: () => void) => void;
+    reject: (error: MailProviderError) => void;
+    timer: NodeJS.Timeout;
+  };
+  const waiting: SlotWaiter[] = [];
+  function grantSlot(): () => void {
+    active++;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      active--;
+      while (active < MAX_ACTIVE && waiting.length) {
+        const next = waiting.shift()!;
+        clearTimeout(next.timer);
+        next.resolve(grantSlot());
+      }
+    };
+  }
+  async function acquireSlot(): Promise<() => void> {
+    if (active < MAX_ACTIVE && !waiting.length) return grantSlot();
+    if (waiting.length >= MAX_WAITING)
+      throw new MailProviderError('connection', 'Email is busy. Please try again in a moment.');
+    return new Promise((resolve, reject) => {
+      const entry: SlotWaiter = {
+        resolve,
+        reject,
+        timer: setTimeout(() => {
+          const index = waiting.indexOf(entry);
+          if (index === -1) return;
+          waiting.splice(index, 1);
+          reject(new MailProviderError('timeout', 'Email is busy. Please refresh in a moment.'));
+        }, SLOT_WAIT_MS),
+      };
+      waiting.push(entry);
+    });
+  }
   const tls = { rejectUnauthorized: true, minVersion: 'TLSv1.2' as const, servername: host };
   function smtp(credentials: MailCredentials) {
     return nodemailer.createTransport({
@@ -268,44 +308,50 @@ export function createImapSmtpProvider(options: {
     credentials: MailCredentials,
     fn: (client: ImapFlow) => Promise<T>,
   ): Promise<T> {
-    if (active >= MAX_ACTIVE)
-      throw new MailProviderError('connection', 'Email is busy. Please try again in a moment.');
-    active++;
-    const client = new ImapFlow({
-      host,
-      port: 993,
-      secure: true,
-      tls,
-      servername: host,
-      auth: { user: credentials.address, pass: credentials.password },
-      logger: false,
-      connectionTimeout: 8000,
-      greetingTimeout: 8000,
-      socketTimeout: 12000,
-      disableAutoIdle: true,
-      disableCompression: true,
-      maxLineLength: 1024 * 1024,
-      maxLiteralSize: MAIL_MAX_SOURCE_BYTES + 1,
-      maxResponseSize: MAIL_MAX_SOURCE_BYTES + 2 * 1024 * 1024,
-    });
-    client.on('error', () => {}); // Errors are returned as redacted domain errors, never raw protocol logs.
+    // Wait before constructing a client. Queued requests create no connection,
+    // protocol logger or I/O deadline, and every granted slot has one release.
+    const release = await acquireSlot();
+    let client: ImapFlow | undefined;
     let timer: NodeJS.Timeout | undefined;
-    const deadline = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => {
-        client.close();
-        reject(
-          new MailProviderError(
-            'timeout',
-            'The mail server took too long to respond. Refresh to check the latest state.',
-          ),
-        );
-      }, 22000);
-    });
     try {
+      client = new ImapFlow({
+        host,
+        port: 993,
+        secure: true,
+        tls,
+        servername: host,
+        auth: { user: credentials.address, pass: credentials.password },
+        logger: false,
+        connectionTimeout: 8000,
+        greetingTimeout: 8000,
+        socketTimeout: 12000,
+        disableAutoIdle: true,
+        disableCompression: true,
+        maxLineLength: 1024 * 1024,
+        maxLiteralSize: MAIL_MAX_SOURCE_BYTES + 1,
+        maxResponseSize: MAIL_MAX_SOURCE_BYTES + 2 * 1024 * 1024,
+      });
+      const connected = client;
+      connected.on('error', () => {}); // Return redacted errors, never raw protocol logs.
+      const deadline = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          try {
+            connected.close();
+          } catch {
+            /* The deadline must still reject. */
+          }
+          reject(
+            new MailProviderError(
+              'timeout',
+              'The mail server took too long to respond. Refresh to check the latest state.',
+            ),
+          );
+        }, 22000);
+      });
       return await Promise.race([
         (async () => {
-          await client.connect();
-          return fn(client);
+          await connected.connect();
+          return fn(connected);
         })(),
         deadline,
       ]);
@@ -313,8 +359,11 @@ export function createImapSmtpProvider(options: {
       throw providerError(error);
     } finally {
       clearTimeout(timer);
-      client.close();
-      active--;
+      try {
+        client?.close();
+      } finally {
+        release();
+      }
     }
   }
   async function selected<T>(
