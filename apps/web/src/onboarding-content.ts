@@ -555,6 +555,160 @@ function calendarGuide(role: 'admin' | 'teacher') {
   );
 }
 
+function staffMailGuides(role: 'admin' | 'teacher'): TutorialGuide[] {
+  return [
+    guide(
+      role,
+      'mail-connect',
+      'Connect and manage your staff mailbox',
+      'Use your existing AMF email address inside your own staff workspace.',
+      'Staff email',
+      4,
+      ['email', 'mailbox', 'connect', 'password', 'signature', 'settings', 'privacy'],
+      [
+        step(
+          'Open your personal Email area',
+          'Open Email to reach Your staff email. Your connected mailbox belongs to your account. Having an administrator role or access to every class does not give you access to another staff member’s inbox.',
+          'Email',
+        ),
+        step(
+          'Connect your existing AMF address',
+          'Choose Connect mailbox and enter your Mailbox address, Mailbox password and Sender name. Use your own existing @almahdifoundation.co.uk mailbox. Connecting an address does not create a new email account at the mail host.',
+          'Email',
+          {
+            tip: 'Your mailbox password may be different from your AMF Connect sign-in password. If you do not have an AMF mailbox yet, ask the administrator responsible for email accounts.',
+          },
+        ),
+        step(
+          'Wait for the connection check',
+          'Submit Connect mailbox and wait for the result. The app checks the configured mail service before saving your connection. Read any error and check the address or password before trying again. A connection check does not send an email.',
+          'Email',
+        ),
+        step(
+          'Keep your sender details up to date',
+          'Open Mailbox settings to review your sender name and signature, then choose Save mailbox settings. Use Disconnect mailbox only when you intend to remove this connection and read its confirmation. If your mailbox password changes, reconnect with the updated password.',
+          'Email',
+        ),
+      ],
+    ),
+    guide(
+      role,
+      'mail-inbox',
+      'Read, find and organise your email',
+      'Browse folders, search messages and keep your inbox manageable.',
+      'Staff email',
+      4,
+      [
+        'email',
+        'inbox',
+        'search',
+        'folders',
+        'unread',
+        'starred',
+        'archive',
+        'trash',
+        'attachments',
+      ],
+      [
+        step(
+          'Choose a folder and refresh',
+          'In Email, use Email folder to choose the inbox or another available folder. Refresh email checks for changes at the mail host. The folders and messages shown belong to the mailbox you connected, including changes made by other email clients.',
+          'Email',
+        ),
+        step(
+          'Search the current folder',
+          'Enter words in Search email and choose Search. Use Unread or Starred to narrow the current folder. Search checks sections of the folder; Load earlier messages continues into older sections, including after a section with no matches. Refresh when the mailbox changes.',
+          'Email',
+        ),
+        step(
+          'Read a message and its files',
+          'Open a message to read the sender, recipients and content, and choose an attachment to download it. Related messages in this folder shows matching messages available in the current folder; it is not a complete conversation across every folder. On a phone, Back to messages returns to the list.',
+          'Email',
+          {
+            tip: 'Remote email content is blocked to avoid automatically contacting external image and tracking servers.',
+          },
+        ),
+        step(
+          'Keep messages organised',
+          'Use Mark read or Mark unread and Star message or Unstar message to change a message’s state. Archive, Move to trash and Move message move it to an available folder. Check the destination before confirming; these actions change the actual mailbox.',
+          'Email',
+        ),
+      ],
+    ),
+    guide(
+      role,
+      'mail-compose',
+      'Write, reply to and forward email',
+      'Prepare a message from your connected mailbox and review it before sending.',
+      'Staff email',
+      5,
+      ['email', 'compose', 'send', 'reply', 'forward', 'attachments', 'cc', 'bcc', 'recipients'],
+      [
+        step(
+          'Start a message and check recipients',
+          'Choose Compose. Enter the main recipients in To, with Cc or Bcc where needed. Review every address before sending, especially when discussing a child or family. The message is sent from your connected mailbox rather than an address chosen by another user.',
+          'Email',
+        ),
+        step(
+          'Write the message and add files',
+          'Complete Subject and Message, then use Add attachments for files you want to include. Check each filename and the displayed attachment limits. Remove an unintended file before continuing and review your sender details and signature.',
+          'Email',
+        ),
+        step(
+          'Reply or forward with the right audience',
+          'From an open message, choose Reply, Reply all or Forward. Check the resulting To and Cc recipients rather than assuming everyone needs the response. Review the quoted content before forwarding, and check whether any files need to be attached again.',
+          'Email',
+        ),
+        step(
+          'Send when you are ready',
+          'Review the recipients, subject, content and attachments, then choose Send email once. Wait for the result and use Check send status if offered. If sending is unavailable for this environment, choose Save draft; connecting a mailbox does not enable sending by itself.',
+          'Email',
+          {
+            tip: 'This personal mailbox is separate from administrator Communications broadcasts to parent audiences.',
+          },
+        ),
+      ],
+    ),
+    guide(
+      role,
+      'mail-drafts-status',
+      'Save drafts and understand send results',
+      'Keep unfinished work and handle an uncertain send without creating duplicate emails.',
+      'Staff email',
+      4,
+      ['email', 'drafts', 'save', 'sent', 'accepted', 'delivered', 'unknown', 'status', 'retry'],
+      [
+        step(
+          'Save a draft in AMF Connect',
+          'Choose Save draft to keep the current message in the app’s Drafts area. These drafts are saved with your account in AMF Connect. Mailbox drafts is the separate Drafts folder at the email host; app drafts do not automatically synchronise into other email clients.',
+          'Email',
+        ),
+        step(
+          'Return to unfinished work',
+          'Open Drafts and select a saved message to continue. Save changes explicitly. If you use Close composer with unsaved edits, choose Save and close, Discard changes or Keep writing. Read a save conflict before continuing so you do not overwrite newer work.',
+          'Email',
+        ),
+        step(
+          'Act on a confirmed send result',
+          'Accepted by your mail server means the host accepted the email for sending; it does not confirm delivery to, or reading by, the recipient. A partial result means some recipients were accepted and others rejected. Review the recipient result before deciding what to do next.',
+          'Email',
+          {
+            tip: 'After a definite rejection, choose Edit rejected draft, correct the cause and save your changes. A deliberate new Send email action creates a new attempt. Only use this when the server has confirmed rejection.',
+          },
+        ),
+        step(
+          'Handle uncertainty without sending twice',
+          'If the result is unknown or still sending, use Check send status and review your mailbox before taking further action. The app does not automatically resend an uncertain email. A separate Sent-folder copy failure can occur after the email was accepted; do not resend simply to create that copy.',
+          'Email',
+          {
+            tip: 'After an accepted, partial or rejected result, you may delete the saved AMF draft when you no longer need it. This does not remove the mail server’s Sent copy. Drafts with an unknown or pending outcome stay protected from deletion.',
+          },
+        ),
+      ],
+    ),
+  ];
+}
+
 const ADMIN: TutorialGuide[] = [
   guide(
     'admin',
@@ -936,6 +1090,7 @@ const ADMIN: TutorialGuide[] = [
     ],
   ),
   messagesGuide('admin'),
+  ...staffMailGuides('admin'),
   guide(
     'admin',
     'reports',
@@ -1188,6 +1343,7 @@ const TEACHER: TutorialGuide[] = [
   ),
   announcementsGuide('teacher'),
   messagesGuide('teacher'),
+  ...staffMailGuides('teacher'),
   accessGuide('teacher'),
 ];
 
@@ -1412,6 +1568,7 @@ const PAGE_GUIDES: Record<Role, Record<string, string>> = {
     Communications: 'communications',
     Learning: 'learning',
     Messages: 'messages',
+    Email: 'mail-inbox',
     Reports: 'reports',
     Accounts: 'accounts',
     Settings: 'settings',
@@ -1427,6 +1584,7 @@ const PAGE_GUIDES: Record<Role, Record<string, string>> = {
     'Availability & leave': 'leave',
     Announcements: 'announcements',
     Messages: 'messages',
+    Email: 'mail-inbox',
     'Help & tutorials': 'welcome',
   },
   parent: {

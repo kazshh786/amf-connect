@@ -6,7 +6,7 @@ if (!databaseUrl)
   throw new Error('Set AMF_MIGRATION_DATABASE_URL for the independent AMF database.');
 if (!process.argv.includes('--apply'))
   throw new Error(
-    'Review db/schema.sql, db/curriculum.sql and db/production-role.sql, then run pnpm db:migrate --apply using the migration owner.',
+    'Review db/schema.sql, db/curriculum.sql, db/mail.sql and db/production-role.sql, then run pnpm db:migrate --apply using the migration owner.',
   );
 const store = await new Store({ databaseUrl, migrate: true, demo: false }).init();
 try {

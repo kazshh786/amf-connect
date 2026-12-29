@@ -58,7 +58,7 @@ test('final migration revokes provider defaults after notification DDL and prese
       WHERE n.nspname='amf' AND c.relkind='r'
         AND r.rolname IN ('anon','authenticated','service_role','unrelated_client','amf_app')
     `);
-    assert.equal(permissions.rows.length, 9 * 5);
+    assert.equal(permissions.rows.length, 12 * 5);
     for (const row of permissions.rows) {
       const expected = row.rolname === 'amf_app';
       for (const key of ['schema_usage', 'can_select', 'can_insert', 'can_update', 'can_delete']) {
@@ -78,14 +78,21 @@ test('final migration revokes provider defaults after notification DDL and prese
       assert.equal(row.can_update, false);
     }
     for (const role of ['anon', 'authenticated', 'service_role', 'unrelated_client']) {
-      await assert.rejects(
-        () =>
-          store.transaction(async (q) => {
-            await q(`SET LOCAL ROLE ${role}`);
-            await q('SELECT * FROM amf.push_tickets');
-          }),
-        /permission denied/,
-      );
+      for (const table of [
+        'push_tickets',
+        'mail_connections',
+        'mail_drafts',
+        'mail_send_attempts',
+      ]) {
+        await assert.rejects(
+          () =>
+            store.transaction(async (q) => {
+              await q(`SET LOCAL ROLE ${role}`);
+              await q(`SELECT * FROM amf.${table}`);
+            }),
+          /permission denied/,
+        );
+      }
     }
     await store.transaction(async (q) => {
       await q('SET LOCAL ROLE amf_app');

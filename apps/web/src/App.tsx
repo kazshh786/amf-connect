@@ -1,5 +1,6 @@
 import Mfa from './Mfa';
 import Accounts from './Accounts';
+import Webmail from './Webmail';
 import Curriculum, { SessionLessonPlans } from './Curriculum';
 import SundayCalendar, { StaffCalendarPanel } from './SundayCalendar';
 import { calendarProgrammes, sundayForDate } from './sunday-calendar-model';
@@ -39,6 +40,7 @@ import {
   LoaderCircle,
   LogOut,
   Mail,
+  Inbox,
   Menu,
   MessageCircle,
   Settings2,
@@ -588,6 +590,7 @@ function AuthenticatedApp({ config }: { config: AppConfig }) {
           { label: 'Communications', icon: Mail },
           { label: 'Learning', icon: BookOpen },
           { label: 'Messages', icon: MessageCircle },
+          { label: 'Email', icon: Inbox },
           { label: 'Reports', icon: ChartNoAxesCombined },
           { label: 'Accounts', icon: UserCog },
           { label: 'Settings', icon: Settings2 },
@@ -603,6 +606,7 @@ function AuthenticatedApp({ config }: { config: AppConfig }) {
             { label: 'Availability & leave', icon: HeartHandshake },
             { label: 'Announcements', icon: Bell },
             { label: 'Messages', icon: MessageCircle },
+            { label: 'Email', icon: Inbox },
           ]
         : [
             { label: 'Overview', icon: LayoutDashboard },
@@ -691,6 +695,8 @@ function AuthenticatedApp({ config }: { config: AppConfig }) {
   else if (view === 'Learning') content = <Learning {...props} />;
   else if (view === 'HR & leave' || view === 'Availability & leave') content = <Hr {...props} />;
   else if (view === 'Messages') content = <Messages {...props} />;
+  else if (view === 'Email' && role !== 'parent')
+    content = <Webmail key={data.actor.id + ':' + role} {...props} />;
   else if (view === 'Reports') content = <Reports {...props} />;
   else if (view === 'Settings') content = <Settings {...props} />;
   else if (view === 'Accounts') content = <Accounts {...props} />;

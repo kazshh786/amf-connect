@@ -27,6 +27,7 @@ For a second, clean demonstration dataset, run `AMF_DATA_DIR=.data/another-demo 
 | Children and registers | Guardian links, active enrolment, class registers and parent-reported absence; parents cannot mark presence                                                            |
 | Accounts and access    | Admin, Teacher and Parent roles on one account, administrator all-class access, trusted membership, MFA for production administrators and account lifecycle management |
 | Communications         | Audience selection, service notices, mass email queue, mobile push queue, in-app notices, acknowledgement, private adult conversations and delivery outcomes           |
+| Staff email            | Personal IMAP/SMTP mailbox connection, folders/search, message reading, compose/reply/forward, attachments, encrypted AMF drafts and explicit send outcomes            |
 | Fees                   | Invoices, partial/full receipt recording, immutable payment IDs, balance calculation and CSV exports                                                                   |
 | Learning               | Lessons, homework, assessments and family progress views                                                                                                               |
 | Curriculum planning    | Class/year lesson plans, Tarbiyah catalogue, weekly and annual planning, taught/reopen history, private files and assigned-cover handover                              |
@@ -80,6 +81,8 @@ For Material 3 text roles, enlargement, contrast and verification boundaries, se
 For the Sunday day calendar, persistent staff panel, week navigation and lesson-plan links, see [docs/sunday-calendar.md](docs/sunday-calendar.md).
 
 For role-based onboarding, the tutorial library, contextual help and saved progress, see [docs/onboarding.md](docs/onboarding.md).
+
+For personal staff email, provider configuration, encrypted drafts, send outcomes and recovery boundaries, see [docs/webmail.md](docs/webmail.md).
 
 ## Production setup
 

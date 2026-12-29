@@ -4,3 +4,7 @@ packages:
   - 'packages/contracts'
 allowBuilds:
   esbuild: true
+minimumReleaseAgeExclude:
+  - '@zone-eu/mailsplit@5.4.34'
+  - imapflow@2.15.3
+  - libmime@5.6.6

@@ -9,6 +9,7 @@ import {
   unseal,
   manifest,
   CURRENT_FORMAT,
+  CURRICULUM_FORMAT,
   LEGACY_FORMAT,
   MAX_FILE_BYTES,
 } from '../deploy/staging/recovery-helper.mjs';
@@ -132,7 +133,7 @@ test('manifest checks inherited RLS access and detects content, policy, and sche
       });
     const first = await get();
     assert.equal(first.format, CURRENT_FORMAT);
-    assert.equal(first.tables.length, 9);
+    assert.equal(first.tables.length, 12);
     assert.deepEqual(await get(), first);
     await store.query(
       "UPDATE amf.email_suppressions SET reason='changed' WHERE email='synthetic@example.invalid'",
@@ -153,8 +154,8 @@ test('manifest checks inherited RLS access and detects content, policy, and sche
 async function fixture(format: string) {
   const db = new PGlite();
   await db.waitReady;
-  // Explicit schema construction keeps the old eight-table fixture independent
-  // of Store.init(), which now automatically installs the curriculum migration.
+  // Exact historical schemas stay independent of Store.init(), which installs
+  // the current application schema rather than upgrading a restored archive.
   await db.exec(await readFile(new URL('../db/schema.sql', import.meta.url), 'utf8'));
   await db.exec(`ALTER TABLE amf.webhook_events ADD COLUMN payload jsonb;
     ALTER TABLE amf.webhook_events ADD COLUMN processed_at timestamptz;
@@ -162,8 +163,11 @@ async function fixture(format: string) {
       ticket_id text, status text NOT NULL DEFAULT 'accepted', error text, checked_at timestamptz,
       created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(notification_id,token));
     ALTER TABLE amf.push_tickets ADD COLUMN registration_updated_at timestamptz;`);
-  if (format === CURRENT_FORMAT) {
+  if (format !== LEGACY_FORMAT) {
     await db.exec(await readFile(new URL('../db/curriculum.sql', import.meta.url), 'utf8'));
+  }
+  if (format === CURRENT_FORMAT) {
+    await db.exec(await readFile(new URL('../db/mail.sql', import.meta.url), 'utf8'));
   }
   await db.exec(await readFile(new URL('../db/production-role.sql', import.meta.url), 'utf8'));
   await db.exec(`CREATE ROLE amf_staging_runtime LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION;
@@ -213,6 +217,112 @@ test('legacy eight-table backups retain explicit v1 manifest and restored-reader
       await fixtureManifest(restored, 'amf_recovery_reader', LEGACY_FORMAT),
       expected,
     );
+  } finally {
+    await restored?.close();
+    await source.close();
+  }
+});
+
+test('nine-table curriculum backups retain explicit v2 restoration without mail migration', async () => {
+  const source = await fixture(CURRICULUM_FORMAT);
+  let restored: PGlite | undefined;
+  try {
+    const expected = await fixtureManifest(source, 'amf_staging_runtime', CURRICULUM_FORMAT);
+    assert.equal(expected.format, CURRICULUM_FORMAT);
+    assert.equal(expected.tables.length, 9);
+    assert.ok(expected.tables.some((table: { name: string }) => table.name === 'lesson_files'));
+    await assert.rejects(() => fixtureManifest(source, 'amf_staging_runtime', LEGACY_FORMAT));
+    await assert.rejects(() => fixtureManifest(source, 'amf_staging_runtime', CURRENT_FORMAT));
+    restored = new PGlite({ loadDataDir: await source.dumpDataDir('none') });
+    await restored.waitReady;
+    assert.deepEqual(
+      await fixtureManifest(restored, 'amf_recovery_reader', CURRICULUM_FORMAT),
+      expected,
+    );
+  } finally {
+    await restored?.close();
+    await source.close();
+  }
+});
+
+test('v3 restoration preserves encrypted mail bytes and all private table metadata', async () => {
+  const source = await fixture(CURRENT_FORMAT);
+  let restored: PGlite | undefined;
+  try {
+    const connection = Buffer.from([0, 255, 127, 23, 4, 1]);
+    const draft = Buffer.alloc(1024 * 1024);
+    for (let index = 0; index < draft.length; index++) draft[index] = index % 256;
+    const outcome = Buffer.from([192, 0, 8, 255, 6, 3]);
+    await source.query(`INSERT INTO amf.accounts(id,payload)
+      VALUES ('mail-owner','{"id":"mail-owner"}'::jsonb)`);
+    await source.query(
+      `INSERT INTO amf.mail_connections(account_id,mailbox,version,payload)
+      VALUES ('mail-owner','private@example.invalid',1,$1)`,
+      [connection],
+    );
+    await source.query(
+      `INSERT INTO amf.mail_drafts(account_id,id,mailbox,version,payload,operation_id)
+      VALUES ('mail-owner','draft-1','private@example.invalid',2,$1,'send-1')`,
+      [draft],
+    );
+    await source.query(
+      `INSERT INTO amf.mail_send_attempts(account_id,operation_id,draft_id,mailbox,fingerprint,status,result)
+      VALUES ('mail-owner','send-1','draft-1','private@example.invalid','synthetic-fingerprint','unknown',$1)`,
+      [outcome],
+    );
+    const expected = await fixtureManifest(source, 'amf_staging_runtime', CURRENT_FORMAT);
+    assert.equal(expected.tables.length, 12);
+    const mail = expected.tables.filter((table: { name: string }) =>
+      table.name.startsWith('mail_'),
+    );
+    assert.equal(mail.length, 3);
+    assert.equal(
+      mail.reduce((total: number, table) => total + (table.bytes ?? 0), 0),
+      connection.length + draft.length + outcome.length,
+    );
+    assert.ok(mail.every((table: { rows: number }) => table.rows === 1));
+    assert.ok(JSON.stringify(expected).length < 10000);
+    for (const privateValue of [
+      'private@example.invalid',
+      'mail-owner',
+      'draft-1',
+      'synthetic-fingerprint',
+    ]) {
+      assert.ok(!JSON.stringify(expected).includes(privateValue));
+    }
+    await assert.rejects(() => fixtureManifest(source, 'amf_staging_runtime', CURRICULUM_FORMAT));
+
+    restored = new PGlite({ loadDataDir: await source.dumpDataDir('none') });
+    await restored.waitReady;
+    assert.deepEqual(
+      await fixtureManifest(restored, 'amf_recovery_reader', CURRENT_FORMAT),
+      expected,
+    );
+    for (const [table, column, bytes] of [
+      ['mail_connections', 'payload', connection],
+      ['mail_drafts', 'payload', draft],
+      ['mail_send_attempts', 'result', outcome],
+    ] as const) {
+      const stored: Uint8Array = (
+        await restored.query<{ binary: Uint8Array }>(`SELECT ${column} AS binary FROM amf.${table}`)
+      ).rows[0].binary;
+      assert.deepEqual(Buffer.from(stored), bytes);
+      await restored.query(`UPDATE amf.${table} SET ${column}=set_byte(${column},0,42)`);
+      const changed = await fixtureManifest(restored, 'amf_recovery_reader', CURRENT_FORMAT);
+      assert.notDeepEqual(changed.tables, expected.tables);
+      await restored.query(`UPDATE amf.${table} SET ${column}=$1`, [bytes]);
+      assert.deepEqual(
+        await fixtureManifest(restored, 'amf_recovery_reader', CURRENT_FORMAT),
+        expected,
+      );
+    }
+    await restored.query("UPDATE amf.mail_send_attempts SET status='accepted'");
+    assert.notDeepEqual(
+      (await fixtureManifest(restored, 'amf_recovery_reader', CURRENT_FORMAT)).tables,
+      expected.tables,
+    );
+    await restored.query('ALTER TABLE amf.mail_drafts ADD COLUMN unhandled_metadata text');
+    await assert.rejects(() => fixtureManifest(restored!, 'amf_recovery_reader', CURRENT_FORMAT));
   } finally {
     await restored?.close();
     await source.close();
