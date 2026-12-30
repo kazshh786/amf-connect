@@ -74,6 +74,8 @@ export interface MailDraftInput {
   bcc: string[];
   subject: string;
   text: string;
+  /** Optional basic rich text. The server normalizes it and derives the plain alternative. */
+  html?: string;
   attachments: MailComposeAttachment[];
   inReplyTo?: string;
   references?: string[];

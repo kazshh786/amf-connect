@@ -9,6 +9,7 @@ import PostalMime, { type Address, type Attachment, type Email } from 'postal-mi
 import sanitizeHtml from 'sanitize-html';
 import { compile as compileText } from 'html-to-text';
 import { isIP } from 'node:net';
+import { normalizeOutgoingMailDraft } from './mail-content.js';
 import type {
   MailAddress,
   MailDraftInput,
@@ -638,6 +639,7 @@ export function createImapSmtpProvider(options: {
         await client.mailboxCreate(name);
       }),
     async compose(credentials, message: MailDraftInput, messageId) {
+      const body = normalizeOutgoingMailDraft(message);
       const transport = nodemailer.createTransport({
         streamTransport: true,
         buffer: true,
@@ -652,7 +654,8 @@ export function createImapSmtpProvider(options: {
         to: message.to,
         cc: message.cc,
         subject: message.subject,
-        text: message.text,
+        text: body.text,
+        ...(body.html !== undefined ? { html: body.html } : {}),
         messageId,
         inReplyTo: message.inReplyTo,
         references: message.references,

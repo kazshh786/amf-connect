@@ -25,6 +25,7 @@ import type {
 const reference: MailReference = { folder: 'INBOX', uidValidity: '42', uid: 7 };
 class FakeProvider implements MailProvider {
   calls: { action: string; address: string }[] = [];
+  composed: MailDraftInput[] = [];
   verifyHook?: () => Promise<void>;
   readHook?: () => Promise<void>;
   composeHook?: () => Promise<void>;
@@ -32,6 +33,7 @@ class FakeProvider implements MailProvider {
   sentHook?: () => Promise<void>;
   reset() {
     this.calls = [];
+    this.composed = [];
     this.verifyHook = this.readHook = this.composeHook = this.sentHook = undefined;
     this.submitHook = undefined;
   }
@@ -94,6 +96,7 @@ class FakeProvider implements MailProvider {
   }
   async compose(c: MailCredentials, message: MailDraftInput, messageId: string) {
     this.record('compose', c);
+    this.composed.push(structuredClone(message));
     await this.composeHook?.();
     return Buffer.from(JSON.stringify({ message, messageId }));
   }
@@ -343,6 +346,56 @@ test('a mailbox has one owner and administrators cannot fetch another staff mail
   assert.equal(ownInbox.json().messages[0].to[0].address, 'admin@almahdifoundation.co.uk');
 });
 
+test('rich drafts save and reopen normalized HTML with a generated plain alternative and encrypted content', async () => {
+  await connect();
+  const d = await draft(
+    'admin',
+    message({
+      text: 'Forged plain alternative',
+      html: '<p class="bad">Private <strong>rich marker</strong> <a href="https://example.invalid/guide">guide</a></p><img src="https://tracker.invalid/pixel"><script>hidden()</script>',
+    }),
+  );
+  assert.equal(
+    d.message.html,
+    '<p>Private <strong>rich marker</strong> <a href="https://example.invalid/guide">guide</a></p>',
+  );
+  assert.equal(d.message.text, 'Private rich marker guide [https://example.invalid/guide]');
+  assert.deepEqual((await get('drafts/' + d.id)).json().draft, d);
+  const row = (await app.amfStore.query('SELECT payload FROM amf.mail_drafts WHERE id=$1', [d.id]))
+    .rows[0];
+  assert.equal(Buffer.from(row.payload as Uint8Array).includes(Buffer.from('rich marker')), false);
+  const bootstrap = await app.inject({ url: '/v1/bootstrap', headers: headers() });
+  assert.doesNotMatch(
+    bootstrap.body + (await get('status')).body,
+    /rich marker|Forged plain|tracker\.invalid/,
+  );
+  assert.equal((await send(d)).json().attempt.status, 'accepted');
+  assert.deepEqual(provider.composed[0], d.message);
+  const legacy = await draft('admin', message({ text: 'Legacy <b>literal</b>\n' }));
+  assert.equal(legacy.message.text, 'Legacy <b>literal</b>\n');
+  assert.equal(Object.hasOwn(legacy.message, 'html'), false);
+});
+
+test('rich draft bounds reject oversized input and derived output before persistence', async () => {
+  await connect();
+  for (const html of ['x'.repeat(1024 * 1024 + 1), 'ا'.repeat(524_289)])
+    assert.equal(
+      (await post('drafts/save', { message: message({ text: '', html }) })).statusCode,
+      422,
+    );
+  for (const html of [
+    '<p>' + 'ا'.repeat(100_001) + '</p>',
+    '&'.repeat(250_000),
+    '<strong>'.repeat(41) + 'x' + '</strong>'.repeat(41),
+  ])
+    assert.equal(
+      (await post('drafts/save', { message: message({ text: '', html }) })).statusCode,
+      413,
+    );
+  assert.equal((await get('drafts')).json().drafts.length, 0);
+  assert.equal(submissions(), 0);
+});
+
 test('active membership is checked again after mailbox verification and before credentials are stored', async () => {
   provider.verifyHook = async () => {
     await app.amfStore.mutate((state) => {
@@ -555,6 +608,58 @@ test('a send identifier cannot be reused for another draft or changed rejected c
   provider.submitHook = undefined;
   assert.equal((await send(edited)).json().attempt.status, 'accepted');
   assert.equal(submissions(), 2);
+});
+
+test('formatting-only edits require a new draft version and cannot reuse a rejected send identifier', async () => {
+  await connect();
+  provider.submitHook = async () => {
+    throw new MailProviderError('rejected', 'rejected');
+  };
+  const first = await draft(
+    'admin',
+    message({ text: '', html: '<p><strong>Sunday reminder</strong></p>' }),
+  );
+  const operationId = randomUUID();
+  assert.equal((await send(first, operationId)).json().attempt.status, 'rejected');
+  const changed = await post('drafts/save', {
+    id: first.id,
+    expectedVersion: first.version,
+    message: message({ text: '', html: '<p><em>Sunday reminder</em></p>' }),
+  });
+  assert.equal(changed.statusCode, 200, changed.body);
+  const edited = changed.json<{ draft: MailDraft }>().draft;
+  assert.equal(edited.message.text, first.message.text);
+  assert.notEqual(edited.message.html, first.message.html);
+  assert.equal(edited.version, first.version + 1);
+  assert.equal((await send(edited, operationId)).statusCode, 409);
+  provider.submitHook = undefined;
+  assert.equal((await send(edited)).json().attempt.status, 'accepted');
+  assert.equal(submissions(), 2);
+  assert.equal(provider.composed[1].html, '<p><em>Sunday reminder</em></p>');
+});
+
+test('an unknown rich send cannot be reformatted, resubmitted or turned into a new attempt', async () => {
+  await connect();
+  provider.submitHook = async () => {
+    throw new MailProviderError('unknown', 'acknowledgement lost');
+  };
+  const d = await draft('admin', message({ text: '', html: '<p><u>Sunday reminder</u></p>' }));
+  const operationId = randomUUID();
+  assert.equal((await send(d, operationId)).json().attempt.status, 'unknown');
+  assert.equal(
+    (
+      await post('drafts/save', {
+        id: d.id,
+        expectedVersion: d.version,
+        message: message({ text: '', html: '<p><s>Sunday reminder</s></p>' }),
+      })
+    ).statusCode,
+    409,
+  );
+  assert.equal((await send(d, operationId)).json().attempt.status, 'unknown');
+  assert.equal((await send(d)).statusCode, 409);
+  assert.equal((await get('drafts/' + d.id)).json().draft.message.html, d.message.html);
+  assert.equal(submissions(), 1);
 });
 
 test('partial SMTP acceptance records individual results and never permits a whole-message retry', async () => {

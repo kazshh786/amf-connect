@@ -199,12 +199,77 @@ test('MIME composition preserves the fixed From identity, recipients, reply head
   assert.equal(message.messageId, '<operation@almahdifoundation.co.uk>');
   assert.equal(message.inReplyTo, '<original@example.invalid>');
   assert.equal(message.text?.trim(), 'Please bring your workbook.');
+  assert.equal(message.html, undefined);
   assert.equal(message.attachments[0]?.filename, 'workbook.txt');
   assert.equal(
     Buffer.from(message.attachments[0]!.content as ArrayBuffer).toString(),
     'Synthetic workbook',
   );
   assert.doesNotMatch(raw.toString(), /^Bcc:|private@example\.invalid/im);
+});
+test('rich MIME has safe HTML and canonical plain alternatives, preserves attachments and keeps Bcc off the wire', async () => {
+  const raw = await provider().compose(
+    credentials,
+    {
+      to: ['parent@example.invalid'],
+      cc: ['teacher2@example.invalid'],
+      bcc: ['private@example.invalid'],
+      subject: 'Formatted Sunday preparation',
+      text: 'A forged alternative that must not be sent',
+      html: '<p>Hello <strong>family</strong>.</p><ul><li>Bring a workbook</li></ul><p><a href="https://example.invalid/guide">Read the guide</a></p><img src="https://tracker.invalid"><script>attack()</script>',
+      inReplyTo: '<original@example.invalid>',
+      references: ['<original@example.invalid>'],
+      attachments: [
+        {
+          name: 'workbook.txt',
+          contentType: 'text/plain',
+          dataBase64: Buffer.from('Synthetic workbook').toString('base64'),
+        },
+      ],
+    },
+    '<rich-operation@almahdifoundation.co.uk>',
+  );
+  const message = await PostalMime.parse(raw);
+  assert.equal(message.from?.address, credentials.address);
+  assert.equal(message.messageId, '<rich-operation@almahdifoundation.co.uk>');
+  assert.equal(message.inReplyTo, '<original@example.invalid>');
+  assert.match(raw.toString(), /Content-Type: multipart\/mixed/i);
+  assert.match(raw.toString(), /Content-Type: multipart\/alternative/i);
+  assert.equal(
+    message.text?.replace(/\r\n/g, '\n').trim(),
+    'Hello family.\n\n * Bring a workbook\n\nRead the guide [https://example.invalid/guide]',
+  );
+  assert.equal(
+    message.html?.trim(),
+    '<p>Hello <strong>family</strong>.</p><ul><li>Bring a workbook</li></ul><p><a href="https://example.invalid/guide">Read the guide</a></p>',
+  );
+  assert.equal(
+    Buffer.from(message.attachments[0].content as ArrayBuffer).toString(),
+    'Synthetic workbook',
+  );
+  assert.doesNotMatch(
+    raw.toString(),
+    /private@example\.invalid|^Bcc:|tracker\.invalid|attack\(\)|forged alternative/im,
+  );
+});
+
+test('compose rejects a rich body whose generated plain alternative exceeds the byte limit', async () => {
+  await assert.rejects(
+    provider().compose(
+      credentials,
+      {
+        to: ['parent@example.invalid'],
+        cc: [],
+        bcc: [],
+        subject: 'Too large',
+        text: '',
+        html: '<p>' + 'ا'.repeat(100_001) + '</p>',
+        attachments: [],
+      },
+      '<large-operation@almahdifoundation.co.uk>',
+    ),
+    (error: unknown) => error instanceof MailProviderError && error.kind === 'limit',
+  );
 });
 test('UIDVALIDITY mismatch is rejected before any fetch or flag mutation', async () => {
   imap(101, 8n);
