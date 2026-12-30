@@ -641,6 +641,27 @@ test('formatted email retains selected text and links across canonical draft sav
   await expect(body.locator('strong')).toHaveText('Sunday lesson notes');
   await expect(body.locator('em')).toHaveText('Sunday lesson notes');
   await expect(body.locator('u')).toHaveText('Sunday lesson notes');
+  await expect(body.locator('em')).toHaveCSS('font-style', 'italic');
+  // Computed font-style alone passed when only upright fonts were available.
+  // Assert real local italic faces load while global font synthesis is off.
+  const italicFaces = await page.evaluate(async () =>
+    Promise.all(
+      ['400', '700'].map(async (weight) => {
+        const faces = await document.fonts.load(
+          `italic ${weight} 16px "DM Sans"`,
+          'Sunday lesson notes',
+        );
+        return faces.some(
+          (face) =>
+            face.family.replace(/["']/g, '') === 'DM Sans' &&
+            face.style === 'italic' &&
+            face.weight === weight &&
+            face.status === 'loaded',
+        );
+      }),
+    ),
+  );
+  expect(italicFaces).toEqual([true, true]);
   await dialog.getByRole('button', { name: 'Insert link', exact: true }).click();
   await expect(dialog.getByLabel('Link address', { exact: true })).toBeFocused();
   await dialog.getByLabel('Link address', { exact: true }).fill('javascript:alert(1)');

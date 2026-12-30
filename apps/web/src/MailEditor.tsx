@@ -1,6 +1,10 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { EditorContent, useEditor, useEditorState } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
+// The application disables synthesized font styles. Load real local italic
+// faces with this lazy editor so italic and bold-italic match the sent markup.
+import '@fontsource/dm-sans/latin-400-italic.css';
+import '@fontsource/dm-sans/latin-700-italic.css';
 import {
   Bold,
   Italic,
