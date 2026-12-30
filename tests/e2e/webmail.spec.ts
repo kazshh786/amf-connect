@@ -19,6 +19,7 @@ async function mailbox(
     uncertainSend?: boolean;
     connectError?: boolean;
     rejectFirst?: boolean;
+    canonicalDraftText?: string;
   } = {},
 ) {
   const state = {
@@ -215,7 +216,10 @@ async function mailbox(
         subject: data.message.subject,
         to: data.message.to,
         updatedAt: '2026-12-29T10:15:00.000Z',
-        message: data.message as MailDraftInput,
+        message: {
+          ...data.message,
+          ...(options.canonicalDraftText === undefined ? {} : { text: options.canonicalDraftText }),
+        } as MailDraftInput,
       };
       account.drafts = [...account.drafts.filter((d) => d.id !== draft.id), draft];
       return json({ draft });
@@ -449,7 +453,7 @@ test('saved drafts survive reload and sending distinguishes server acceptance fr
   await enter(page);
   await page.getByRole('button', { name: 'Compose', exact: true }).click();
   const editor = compose(page);
-  await expect(editor.getByLabel('Message', { exact: true })).toHaveValue(/With salaams,/);
+  await expect(editor.getByLabel('Message', { exact: true })).toContainText('With salaams,');
   await editor.getByLabel('To', { exact: true }).fill('recipient@example.test');
   await editor.getByLabel('Subject', { exact: true }).fill('Staff lesson preparation');
   await editor
@@ -615,4 +619,201 @@ test('phone email reading and composer remain usable with keyboard and 200 perce
   await editor.getByRole('button', { name: 'Discard changes', exact: true }).click();
   await expect(editor).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+test('formatted email retains selected text and links across canonical draft saves, reload and send locking', async ({
+  page,
+}, info) => {
+  const state = await mailbox(page, {
+    canonicalDraftText: 'Sunday lesson notes [https://example.test/lesson]',
+  });
+  await enter(page);
+  await page.getByRole('button', { name: 'Compose', exact: true }).click();
+  const dialog = compose(page);
+  const body = dialog.getByRole('textbox', { name: 'Message', exact: true });
+  await dialog.getByLabel('To', { exact: true }).fill('recipient@example.test');
+  await dialog.getByLabel('Subject', { exact: true }).fill('Formatted Sunday notes');
+  await body.fill('Sunday lesson notes');
+  await body.press('ControlOrMeta+a');
+  await dialog.getByRole('button', { name: 'Bold', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Italic', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Underline', exact: true }).click();
+  await expect(body.locator('strong')).toHaveText('Sunday lesson notes');
+  await expect(body.locator('em')).toHaveText('Sunday lesson notes');
+  await expect(body.locator('u')).toHaveText('Sunday lesson notes');
+  await dialog.getByRole('button', { name: 'Insert link', exact: true }).click();
+  await expect(dialog.getByLabel('Link address', { exact: true })).toBeFocused();
+  await dialog.getByLabel('Link address', { exact: true }).fill('javascript:alert(1)');
+  await dialog.getByRole('button', { name: 'Apply link', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Enter a valid');
+  await dialog.getByLabel('Link address', { exact: true }).fill('https://example.test/lesson');
+  await dialog.getByLabel('Link address', { exact: true }).press('Enter');
+  await expect(body.locator('a')).toHaveText('Sunday lesson notes');
+  await expect(body.locator('a')).toHaveAttribute('href', 'https://example.test/lesson');
+  await expect(body).toBeFocused();
+  await dialog.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await expect(dialog.getByRole('status')).toContainText('Draft saved.');
+  expect(state.owner.get('admin')?.drafts[0].message.html).toContain('<strong>');
+  expect(state.owner.get('admin')?.drafts[0].message.text).toBe(
+    'Sunday lesson notes [https://example.test/lesson]',
+  );
+  await dialog.getByRole('button', { name: 'Close composer', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.reload();
+  await nav(page, 'Email');
+  await folder(page, '__amf_drafts__');
+  await page.getByRole('button', { name: /Formatted Sunday notes/ }).click();
+  await expect(body.locator('strong')).toHaveText('Sunday lesson notes');
+  await expect(body.locator('a')).toHaveAttribute('href', 'https://example.test/lesson');
+  await body.press('ControlOrMeta+End');
+  await body.pressSequentially('!');
+  await dialog.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(body).toHaveText('Sunday lesson notes');
+  await page.screenshot({ path: info.outputPath('webmail-rich-editor-desktop.png') });
+  await page.setViewportSize({ width: 320, height: 780 });
+  const toolbar = dialog.getByRole('toolbar', { name: 'Message formatting' });
+  await toolbar.scrollIntoViewIfNeeded();
+  expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(
+    true,
+  );
+  for (const button of await toolbar.getByRole('button').all()) {
+    const bounds = await button.boundingBox();
+    expect(bounds?.width).toBeGreaterThanOrEqual(48);
+    expect(bounds?.height).toBeGreaterThanOrEqual(48);
+  }
+  await page.screenshot({ path: info.outputPath('webmail-rich-editor-320.png') });
+  const enlarged = await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+  await toolbar.scrollIntoViewIfNeeded();
+  expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(
+    true,
+  );
+  await page.screenshot({ path: info.outputPath('webmail-rich-editor-200-percent.png') });
+  await enlarged.evaluate((element) => element.parentNode?.removeChild(element));
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await dialog.getByRole('button', { name: 'Close composer', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole('button', { name: /Formatted Sunday notes/ }).click();
+  await dialog.getByRole('button', { name: 'Send email', exact: true }).click();
+  await expect(dialog.getByRole('heading', { name: 'Accepted by your mail server' })).toBeVisible();
+  await expect(body).toHaveAttribute('contenteditable', 'false');
+  await expect(dialog.getByRole('button', { name: 'Bold', exact: true })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+  await dialog.getByRole('button', { name: 'Bold', exact: true }).click({ force: true });
+  await expect(body.locator('strong')).toHaveText('Sunday lesson notes');
+  expect(state.sends).toHaveLength(1);
+});
+
+test('formatting toolbar supports lists, undo/redo, clear formatting and keyboard navigation', async ({
+  page,
+}) => {
+  await mailbox(page);
+  await enter(page);
+  await page.getByRole('button', { name: 'Compose', exact: true }).click();
+  const dialog = compose(page),
+    body = dialog.getByRole('textbox', { name: 'Message', exact: true });
+  const toolbar = dialog.getByRole('toolbar', { name: 'Message formatting' });
+  await body.fill('Bring your workbook');
+  await body.press('ControlOrMeta+a');
+  await toolbar.getByRole('button', { name: 'Numbered list', exact: true }).click();
+  await expect(body.locator('ol li')).toHaveText('Bring your workbook');
+  await toolbar.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(body.locator('ol')).toHaveCount(0);
+  await toolbar.getByRole('button', { name: 'Redo', exact: true }).click();
+  await expect(body.locator('ol li')).toHaveText('Bring your workbook');
+  await toolbar.getByRole('button', { name: 'Clear formatting', exact: true }).click();
+  await expect(body.locator('ol, ul, strong, em, u, a')).toHaveCount(0);
+  await toolbar.getByRole('button', { name: 'Bulleted list', exact: true }).click();
+  await expect(body.locator('ul li')).toHaveText('Bring your workbook');
+  await toolbar.getByRole('button', { name: 'Bold', exact: true }).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(toolbar.getByRole('button', { name: 'Italic', exact: true })).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(toolbar.getByRole('button', { name: 'Redo', exact: true })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(body).toBeFocused();
+  await body.press('ControlOrMeta+a');
+  await body.press('ControlOrMeta+b');
+  await expect(body.locator('strong')).toHaveText('Bring your workbook');
+  await toolbar.getByRole('button', { name: 'Insert link', exact: true }).click();
+  await dialog.getByLabel('Link address', { exact: true }).press('Escape');
+  await expect(dialog.getByRole('group', { name: 'Insert or edit a link' })).toHaveCount(0);
+  await expect(body).toBeFocused();
+  await expect(dialog.getByRole('group', { name: 'Unsaved email changes' })).toHaveCount(0);
+  await toolbar.getByRole('button', { name: 'Insert link', exact: true }).click();
+  await expect(dialog.getByRole('group', { name: 'Insert or edit a link' })).toBeVisible();
+  await body.fill('A revised lesson note');
+  await expect(dialog.getByRole('group', { name: 'Insert or edit a link' })).toHaveCount(0);
+  await expect(body).toHaveText('A revised lesson note');
+});
+
+test('pasted formatting is inert and large Unicode text cannot be saved', async ({ page }) => {
+  const external: string[] = [];
+  page.on('request', (request) => {
+    if (request.url().includes('tracking.invalid')) external.push(request.url());
+  });
+  const state = await mailbox(page);
+  await enter(page);
+  await page.getByRole('button', { name: 'Compose', exact: true }).click();
+  const dialog = compose(page),
+    body = dialog.getByRole('textbox', { name: 'Message', exact: true });
+  await body.fill('');
+  await body.evaluate((element) => {
+    const clipboard = new DataTransfer();
+    clipboard.setData(
+      'text/html',
+      '<p><strong>Useful lesson note</strong></p><a href="javascript:alert(1)">Unsafe link</a><a href="https://example.test/resource">Resource</a><img src="https://tracking.invalid/pixel"><iframe src="https://tracking.invalid/frame"></iframe><style>body{background:url(https://tracking.invalid/css)}</style><script>window.__pasteExecuted=true</script><svg onload="window.__pasteExecuted=true"></svg>',
+    );
+    clipboard.setData('text/plain', 'Useful lesson note');
+    element.dispatchEvent(
+      new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: clipboard }),
+    );
+  });
+  await expect(body.locator('strong')).toHaveText('Useful lesson note');
+  await expect(body.locator('img,iframe,style,script,svg,[onload],[onclick]')).toHaveCount(0);
+  await expect(body.locator('a')).toHaveCount(1);
+  await expect(body.locator('a')).toHaveAttribute('href', 'https://example.test/resource');
+  await dialog.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await expect(dialog.getByRole('status')).toContainText('Draft saved.');
+  const html = state.owner.get('admin')?.drafts[0].message.html || '';
+  expect(html).toContain('<strong>Useful lesson note</strong>');
+  expect(html).not.toMatch(/tracking\.invalid|javascript:|<script|<svg|<iframe/);
+  expect(external).toEqual([]);
+  expect(
+    await page.evaluate(() => (window as unknown as { __pasteExecuted?: boolean }).__pasteExecuted),
+  ).toBeUndefined();
+  const contentBeforeLargePaste = await body.innerText();
+  await body.evaluate((element) => {
+    const clipboard = new DataTransfer();
+    clipboard.setData(
+      'text/html',
+      '<p>' + 'x'.repeat(1024 * 1024) + '</p><img src="https://tracking.invalid/oversize">',
+    );
+    clipboard.setData('text/plain', 'Oversized formatting');
+    element.dispatchEvent(
+      new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: clipboard }),
+    );
+  });
+  await expect(dialog.getByRole('alert')).toContainText('This paste is too large');
+  expect(await body.innerText()).toBe(contentBeforeLargePaste);
+  expect(external).toEqual([]);
+  await body.evaluate((element) => {
+    const clipboard = new DataTransfer();
+    clipboard.setData(
+      'text/html',
+      '<div>'.repeat(110) + '<strong>Preserve this text</strong>' + '</div>'.repeat(110),
+    );
+    clipboard.setData('text/plain', 'Preserve this text');
+    element.dispatchEvent(
+      new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: clipboard }),
+    );
+  });
+  await expect(dialog.getByRole('alert')).toContainText('This formatting is too complex');
+  expect(await body.innerText()).toBe(contentBeforeLargePaste);
+  await body.fill('ا'.repeat(100001));
+  await expect(dialog.getByRole('alert')).toContainText('Message is too long');
+  await expect(dialog.getByRole('button', { name: 'Save draft', exact: true })).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'Send email', exact: true })).toBeDisabled();
+  expect(state.sends).toHaveLength(0);
 });

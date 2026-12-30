@@ -642,7 +642,21 @@ function staffMailGuides(role: 'admin' | 'teacher'): TutorialGuide[] {
       'Prepare a message from your connected mailbox and review it before sending.',
       'Staff email',
       5,
-      ['email', 'compose', 'send', 'reply', 'forward', 'attachments', 'cc', 'bcc', 'recipients'],
+      [
+        'email',
+        'compose',
+        'send',
+        'reply',
+        'forward',
+        'attachments',
+        'cc',
+        'bcc',
+        'recipients',
+        'formatting',
+        'bold',
+        'lists',
+        'links',
+      ],
       [
         step(
           'Start a message and check recipients',
@@ -653,6 +667,14 @@ function staffMailGuides(role: 'admin' | 'teacher'): TutorialGuide[] {
           'Write the message and add files',
           'Complete Subject and Message, then use Add attachments for files you want to include. Check each filename and the displayed attachment limits. Remove an unintended file before continuing and review your sender details and signature.',
           'Email',
+        ),
+        step(
+          'Format your message',
+          'Select text in Message, then use the formatting toolbar for bold, italic or underline. Use bullet or numbered lists to organise information. To add a link, select its text, choose Insert link and enter a web address or a mailto: email link. Undo and Redo let you correct changes; Clear formatting removes formatting from the selection. Your formatting is kept when you save and reopen a draft.',
+          'Email',
+          {
+            tip: 'Keep messages easy to read: use short paragraphs, descriptive link text and formatting to highlight the parts that need attention.',
+          },
         ),
         step(
           'Reply or forward with the right audience',

@@ -11,6 +11,11 @@ import type {
 import type { Store, Query } from './store.js';
 import { DomainError, ensure, type Account } from './types.js';
 import {
+  MAIL_MAX_HTML_BYTES,
+  MAIL_MAX_TEXT_BYTES,
+  normalizeOutgoingMailDraft,
+} from './mail-content.js';
+import {
   MAIL_DOMAIN,
   MAIL_MAX_ATTACHMENT_BYTES,
   MAIL_MAX_TOTAL_ATTACHMENT_BYTES,
@@ -110,8 +115,13 @@ const messageSchema = z
     subject: cleanHeader,
     text: z
       .string()
-      .max(200_000)
-      .refine((value) => Buffer.byteLength(value, 'utf8') <= 200_000),
+      .max(MAIL_MAX_TEXT_BYTES)
+      .refine((value) => Buffer.byteLength(value, 'utf8') <= MAIL_MAX_TEXT_BYTES),
+    html: z
+      .string()
+      .max(MAIL_MAX_HTML_BYTES)
+      .refine((value) => Buffer.byteLength(value, 'utf8') <= MAIL_MAX_HTML_BYTES)
+      .optional(),
     attachments: z.array(attachmentSchema).max(MAIL_MAX_ATTACHMENTS),
     inReplyTo: messageId.optional(),
     references: z.array(messageId).max(30).optional(),
@@ -812,6 +822,12 @@ export async function registerMailboxRoutes(
     return mutation(owner, async () => {
       const c = await connection(owner),
         id = input.id ?? randomUUID();
+      let message: MailDraftInput;
+      try {
+        message = normalizeOutgoingMailDraft(input.message);
+      } catch (error) {
+        throw safeProviderError(error);
+      }
       await store.transaction(async (q) => {
         await quotaLock(q);
         await stillCurrent(c, q);
@@ -840,7 +856,7 @@ export async function registerMailboxRoutes(
           );
         }
         const version = Number(old?.version ?? 0) + 1;
-        const payload = seal(input.message, key!, aad('draft', owner, c.mailbox, id, version));
+        const payload = seal(message, key!, aad('draft', owner, c.mailbox, id, version));
         await quota(q, payload.length - (old ? Buffer.from(old.payload as Uint8Array).length : 0));
         const draftUsage = (
           await q(
@@ -991,8 +1007,11 @@ export async function registerMailboxRoutes(
       let raw: Buffer;
       try {
         await stillCurrent(c);
+        // Fingerprints describe the persisted draft version, including HTML.
+        // Revalidate the outgoing body without rewriting that immutable record.
+        const message = normalizeOutgoingMailDraft(draft.message);
         raw = await providerCall(owner, () =>
-          provider!.compose(credentials(c), draft.message, attempt.messageId),
+          provider!.compose(credentials(c), message, attempt.messageId),
         );
         ensure(
           raw.length <= MAIL_MAX_SEND_BYTES,

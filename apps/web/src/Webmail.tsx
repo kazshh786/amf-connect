@@ -6,6 +6,8 @@ import {
   useRef,
   useState,
   type ReactNode,
+  lazy,
+  Suspense,
 } from 'react';
 import {
   Archive,
@@ -50,10 +52,32 @@ import type {
   MailSummary,
 } from '../../../packages/contracts/src/mail';
 import { Button, Field, Heading, Modal, initials, type ViewProps } from './ui';
-import { MAIL_TEXT_MAX_BYTES, mailTextBytes, shortenMailQuote } from './mail-text';
+import {
+  MAIL_HTML_MAX_BYTES,
+  MAIL_TEXT_MAX_BYTES,
+  mailTextBytes,
+  safeEditorHtml,
+  shortenMailQuote,
+} from './mail-text';
 import './webmail.css';
 
 const DRAFTS = '__amf_drafts__';
+const MailEditor = lazy(() => import('./MailEditor'));
+// Rich text has a server-derived plain alternative. Dirty tracking compares
+// the authored HTML, so undoing to a saved draft does not create phantom edits.
+const draftSnapshot = (message: MailDraftInput) =>
+  JSON.stringify({
+    to: message.to,
+    cc: message.cc,
+    bcc: message.bcc,
+    subject: message.subject,
+    ...(message.html === undefined
+      ? { text: message.text }
+      : { html: safeEditorHtml(message.html) }),
+    attachments: message.attachments,
+    inReplyTo: message.inReplyTo,
+    references: message.references,
+  });
 const interrupted = (e: unknown) => e instanceof Error && e.name === 'AbortError';
 const messageOf = (e: unknown) =>
   e instanceof Error ? e.message : 'Email could not be loaded. Please try again.';
@@ -1676,7 +1700,7 @@ function Composer({
     [bcc, setBcc] = useState(start.bcc.join(', '));
   const [extraRecipients, setExtraRecipients] = useState(!!start.cc.length || !!start.bcc.length);
   const [saved, setSaved] = useState<MailDraft | undefined>(draft);
-  const [savedJson, setSavedJson] = useState(draft ? JSON.stringify(draft.message) : '');
+  const [savedJson, setSavedJson] = useState(draft ? draftSnapshot(draft.message) : '');
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [note, setNote] = useState(''),
@@ -1692,8 +1716,10 @@ function Composer({
     cc: splitAddresses(cc),
     bcc: splitAddresses(bcc),
   };
-  const dirty = JSON.stringify(current) !== savedJson;
-  const bodyTooLarge = mailTextBytes(data.text) > MAIL_TEXT_MAX_BYTES;
+  const dirty = draftSnapshot(current) !== savedJson;
+  const bodyTooLarge =
+    mailTextBytes(data.text) > MAIL_TEXT_MAX_BYTES ||
+    mailTextBytes(data.html || '') > MAIL_HTML_MAX_BYTES;
   const locked = busy || !!operationId;
   const hasContent = !!(to || cc || bcc || data.subject || data.text || data.attachments.length);
   const mounted = useRef(true);
@@ -1743,14 +1769,22 @@ function Composer({
   }, []);
   const persist = async (): Promise<MailDraft> => {
     if (bodyTooLarge)
-      throw new Error('Shorten the message before saving or sending. The text limit is 200 KB.');
+      throw new Error(
+        'Shorten the message before saving or sending. The text limit is 200 KB and the formatting limit is 1 MB.',
+      );
     const result = await api<{ draft: MailDraft }>('drafts/save', {
       ...(saved ? { id: saved.id, expectedVersion: saved.version } : {}),
       message: current,
     });
     if (!mounted.current) throw new DOMException('Composer closed.', 'AbortError');
     setSaved(result.draft);
-    setSavedJson(JSON.stringify(result.draft.message));
+    // The API derives plain text from sanitized HTML. Adopt its canonical draft
+    // so saving formatting cannot leave a false unsaved-changes warning.
+    setData(result.draft.message);
+    setTo(result.draft.message.to.join(', '));
+    setCc(result.draft.message.cc.join(', '));
+    setBcc(result.draft.message.bcc.join(', '));
+    setSavedJson(draftSnapshot(result.draft.message));
     onSaved();
     return result.draft;
   };
@@ -1977,24 +2011,24 @@ function Composer({
             disabled={locked}
           />
         </Field>
-        <Field label="Message">
-          <textarea
-            aria-label="Message"
-            className="mail-compose-text"
-            rows={12}
-            value={data.text}
-            maxLength={200000}
-            aria-invalid={bodyTooLarge || undefined}
-            aria-describedby={bodyTooLarge ? 'mail-body-limit' : undefined}
-            onChange={(e) => setData((value) => ({ ...value, text: e.target.value }))}
+        <Suspense
+          fallback={
+            <div className="mail-loading" role="status">
+              Loading message editor…
+            </div>
+          }
+        >
+          <MailEditor
+            value={data}
+            onChange={(body) => setData((value) => ({ ...value, ...body }))}
             disabled={locked}
-            placeholder="Write your message…"
+            invalid={bodyTooLarge}
           />
-        </Field>
+        </Suspense>
         {bodyTooLarge && (
           <p id="mail-body-limit" className="notice danger" role="alert">
-            Message is too long to save or send. Shorten the text to fit the 200 KB limit. Your text
-            is still here to edit.
+            Message is too long to save or send. Shorten the text to fit the 200 KB text limit and 1
+            MB formatting limit. Your text is still here to edit.
           </p>
         )}
         {original && !originalAdded && (
